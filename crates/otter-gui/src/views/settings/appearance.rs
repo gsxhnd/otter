@@ -2,9 +2,10 @@ use super::{setting_row, switch_row};
 use crate::components::divider;
 use crate::i18n::{Lang, tr};
 use crate::settings::{
-    Settings, ThemeMode, WINDOW_SIZES, chrome_color, selected_fill, window_size_index,
+    MAX_FONT_SIZE, MIN_FONT_SIZE, Settings, ThemeMode, WINDOW_SIZES, chrome_color, selected_fill,
+    window_size_index,
 };
-use cpui::{Color, CursorIcon, IconName, Style, Ui};
+use cpui::{Color, CursorIcon, IconName, Key, Style, Ui};
 
 use crate::themes as theme_presets;
 
@@ -232,19 +233,71 @@ fn window_settings(ui: &mut Ui<'_>, settings: &mut Settings, lang: Lang) -> bool
     window_changed
 }
 
-fn layout_settings(ui: &mut Ui<'_>, settings: &mut Settings, lang: Lang) -> bool {
-    let font_changed = pixel_slider(
-        ui,
-        &mut settings.font_size,
-        10.0..=20.0,
-        48,
-        tr(lang, "界面字号", "Interface font size"),
-        tr(
-            lang,
-            "调整全局文字与控件高度。",
-            "Scale text and control heights across the interface.",
-        ),
+fn font_size_button(ui: &mut Ui<'_>, icon: IconName, label: &str, disabled: bool) -> bool {
+    ui.button(label)
+        .icon(icon)
+        .icon_only()
+        .outline()
+        .disabled(disabled)
+        .tooltip(label)
+        .clicked()
+}
+
+fn font_size_control(ui: &mut Ui<'_>, size: &mut u32, lang: Lang) -> bool {
+    let label = tr(lang, "界面字号", "Interface font size");
+    let description = crate::tf!(
+        lang,
+        "调整全局文字与控件高度（{MIN_FONT_SIZE}–{MAX_FONT_SIZE} px）。",
+        "Scale text and control heights across the interface ({MIN_FONT_SIZE}–{MAX_FONT_SIZE} px)."
     );
+    setting_row(ui, label, &description, |ui| {
+        ui.row().w(160).gap(6).items_center().children(|ui| {
+            let before = *size;
+            let minus = font_size_button(
+                ui,
+                IconName::Minus,
+                tr(lang, "减小字号", "Decrease font size"),
+                before <= MIN_FONT_SIZE,
+            );
+            // 编辑时只保存草稿，避免每输入一位数字就重排整个窗口。
+            let mut text = ui
+                .local_mut("font-size", || None, Option::take)
+                .unwrap_or_else(|| before.to_string());
+            let input = ui
+                .text_input(&mut text)
+                .w_fill()
+                .aria_label(label)
+                .response();
+            let plus = font_size_button(
+                ui,
+                IconName::Plus,
+                tr(lang, "增大字号", "Increase font size"),
+                before >= MAX_FONT_SIZE,
+            );
+
+            if minus || plus {
+                *size = if minus { before - 1 } else { before + 1 };
+            } else if input.submitted() || input.lost_focus() {
+                // CPUI 会在处理 Esc 时移走焦点，这次失焦应放弃草稿。
+                if !ui.take_key(Key::Escape)
+                    && let Ok(typed) = text.trim().parse::<u32>()
+                {
+                    *size = typed.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+                }
+                if input.submitted() {
+                    ui.clear_focus();
+                }
+                ui.request_repaint();
+            } else if input.focused() {
+                ui.local_mut("font-size", || None, |draft| *draft = Some(text));
+            }
+            *size != before
+        })
+    })
+}
+
+fn layout_settings(ui: &mut Ui<'_>, settings: &mut Settings, lang: Lang) -> bool {
+    let font_changed = font_size_control(ui, &mut settings.font_size, lang);
 
     let radius_changed = pixel_slider(
         ui,
@@ -421,4 +474,96 @@ fn pixel_slider(
         *value = pixels.round() as u32;
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpui::{App, Context, Offscreen, Shortcut, Theme};
+
+    struct FontSize {
+        size: u32,
+        changes: usize,
+    }
+
+    impl App for FontSize {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            if font_size_control(ui, &mut self.size, Lang::Zh) {
+                self.changes += 1;
+            }
+        }
+    }
+
+    fn click(ctx: &mut Context, target: &mut Offscreen, app: &mut FontSize, x: f32) {
+        ctx.input.pointer = Some((x, 22.0));
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        ctx.frame(target, app);
+        ctx.input.down = false;
+        ctx.input.released = true;
+        ctx.frame(target, app);
+    }
+
+    #[test]
+    fn font_size_applies_only_on_commit_or_button_click() {
+        let mut app = FontSize {
+            size: 13,
+            changes: 0,
+        };
+        let mut ctx = Context::new(Theme::light());
+        let mut target = Offscreen::new(600.0, 100.0, 1.0).unwrap();
+        ctx.frame(&mut target, &mut app);
+        click(&mut ctx, &mut target, &mut app, 456.0);
+        assert_eq!((app.size, app.changes), (12, 1));
+        click(&mut ctx, &mut target, &mut app, 584.0);
+        assert_eq!((app.size, app.changes), (13, 2));
+        click(&mut ctx, &mut target, &mut app, 520.0);
+        ctx.input.push_shortcut(Shortcut::command('a'));
+        ctx.frame(&mut target, &mut app);
+        for digit in ['1', '8'] {
+            ctx.input.text.push(digit);
+            ctx.frame(&mut target, &mut app);
+            assert_eq!((app.size, app.changes), (13, 2));
+        }
+        ctx.input.push_key(Key::Enter);
+        ctx.frame(&mut target, &mut app);
+        assert_eq!((app.size, app.changes), (18, 3));
+    }
+
+    #[test]
+    fn font_size_clamps_on_blur_and_discards_cancelled_or_invalid_text() {
+        let mut app = FontSize {
+            size: 13,
+            changes: 0,
+        };
+        let mut ctx = Context::new(Theme::light());
+        let mut target = Offscreen::new(600.0, 100.0, 1.0).unwrap();
+        ctx.frame(&mut target, &mut app);
+        for (text, key, expected) in [
+            ("25", Key::Tab, (20, 1)),
+            ("15", Key::Escape, (20, 1)),
+            ("abc", Key::Enter, (20, 1)),
+            ("5", Key::Enter, (10, 2)),
+        ] {
+            click(&mut ctx, &mut target, &mut app, 520.0);
+            ctx.input.push_shortcut(Shortcut::command('a'));
+            ctx.frame(&mut target, &mut app);
+            ctx.input.text = text.to_owned();
+            ctx.frame(&mut target, &mut app);
+            ctx.input.push_key(key);
+            ctx.frame(&mut target, &mut app);
+            ctx.frame(&mut target, &mut app);
+            assert_eq!(
+                (app.size, app.changes),
+                expected,
+                "输入 {text} 后按 {key:?}"
+            );
+            if app.size == MAX_FONT_SIZE {
+                click(&mut ctx, &mut target, &mut app, 584.0);
+                assert_eq!((app.size, app.changes), expected);
+            }
+        }
+        click(&mut ctx, &mut target, &mut app, 456.0);
+        assert_eq!((app.size, app.changes), (10, 2));
+    }
 }

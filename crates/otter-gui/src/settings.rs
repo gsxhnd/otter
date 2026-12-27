@@ -5,6 +5,9 @@ use cpui::{Appearance, Color, MotionEffects, Options, Theme};
 use crate::i18n::Lang;
 use crate::themes;
 
+pub(crate) const MIN_FONT_SIZE: u32 = 10;
+pub(crate) const MAX_FONT_SIZE: u32 = 20;
+
 fn default_font_size() -> u32 {
     if cfg!(target_os = "macos") { 13 } else { 14 }
 }
@@ -150,7 +153,7 @@ fn parse_config(text: &str, settings: &mut Settings) {
                 settings.font_size = value
                     .parse::<u32>()
                     .unwrap_or(settings.font_size)
-                    .clamp(10, 20);
+                    .clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
             }
             "radius" => {
                 settings.radius = value.parse::<u32>().unwrap_or(settings.radius).clamp(4, 16);
@@ -245,7 +248,7 @@ fn config_path() -> Option<PathBuf> {
 
 pub fn themes(settings: &Settings) -> (Theme, Theme) {
     let radius = settings.radius.clamp(4, 16) as f32;
-    let font_size = settings.font_size.clamp(10, 20) as f32;
+    let font_size = settings.font_size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE) as f32;
     let index = settings.theme_preset;
 
     let mut light = themes::build(index, false, radius, font_size, settings.custom_accent);
