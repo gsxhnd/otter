@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::path::dialog_start;
-use super::{SheetAction, SubmitMode, render_form_error, sheet_footer};
+use super::{FormAction, SubmitMode, form_footer, scroll_options};
 use crate::components::{divider, ghost_icon, section_label};
 use crate::engine::expand_home;
 use crate::engine::extract_output;
@@ -18,17 +18,15 @@ pub fn extract_form(
     draft: &mut ExtractDraft,
     workspace: &Path,
     mode: SubmitMode,
-    form_error: &str,
-) -> SheetAction {
+) -> FormAction {
     if let Some(paths) = ui.file_dialog_result(VIDEO_DIALOG)
         && let Some(path) = paths.first()
     {
         draft.source = path.to_string_lossy().into_owned();
     }
     let t = ui.theme();
-    render_form_error(ui, form_error);
-    ui.scroll().fill().children(|ui| {
-        ui.column().w_fill().pb(12).gap(12).children(|ui| {
+    scroll_options(ui, |ui| {
+        ui.column().w_fill().gap(12).children(|ui| {
             ui.field(tr(lang, "源视频", "Source video"))
                 .required()
                 .children(|ui| {
@@ -95,7 +93,7 @@ pub fn extract_form(
             );
         });
     });
-    sheet_footer(
+    form_footer(
         ui,
         lang,
         tr(lang, "1 个 MKV · 不重新编码", "1 MKV · No re-encoding"),

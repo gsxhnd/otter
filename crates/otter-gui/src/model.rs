@@ -314,8 +314,7 @@ pub struct SubtitleDraft {
 
 pub struct TaskDraft {
     pub checked_files: Vec<PathBuf>,
-    pub show_checked_files: bool,
-    pub source_count: crate::engine::SourceCount,
+    pub source_preview: crate::engine::SourcePreview,
     pub source: String,
     pub output: String,
     pub queue_name: String,
@@ -341,8 +340,7 @@ impl TaskDraft {
         Self {
             source: source.to_string(),
             checked_files: Vec::new(),
-            show_checked_files: true,
-            source_count: crate::engine::SourceCount::default(),
+            source_preview: crate::engine::SourcePreview::default(),
             output: output.to_string(),
             queue_name: String::new(),
             preset: 0,
@@ -355,6 +353,28 @@ impl TaskDraft {
             fonts_error: String::new(),
             overwrite: false,
         }
+    }
+
+    pub fn input_files(&self) -> Option<&[PathBuf]> {
+        if self.checked_files.is_empty() {
+            self.source_preview.files.as_deref()
+        } else {
+            Some(&self.checked_files)
+        }
+    }
+
+    /// 移除后固定本次任务的剩余清单。至少留一个，避免空清单被当成整目录任务。
+    pub fn remove_input(&mut self, index: usize) {
+        let Some(files) = self.input_files() else {
+            return;
+        };
+        if files.len() <= 1 || index >= files.len() {
+            return;
+        }
+        if self.checked_files.is_empty() {
+            self.checked_files = self.source_preview.files.take().unwrap_or_default();
+        }
+        self.checked_files.remove(index);
     }
 
     /// 字体目录变化时重新扫描，列出将被打包进视频容器的字体文件。

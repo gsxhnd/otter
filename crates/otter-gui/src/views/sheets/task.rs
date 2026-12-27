@@ -1,7 +1,7 @@
 use super::path::{
     dialog_start, folder_dialog, smart_dir_suggestions, suggestion_label, sync_output_with_source,
 };
-use super::{SheetAction, SubmitMode, render_form_error, sheet_footer};
+use super::{FormAction, SubmitMode, form_footer, scroll_options};
 use crate::app::empty_subtitle_group;
 use crate::components::{divider, ghost_icon, section_label};
 use crate::engine::expand_home;
@@ -27,8 +27,7 @@ pub fn new_task_form(
     workspace_dir: &Path,
     presets: &[otter_core::model::Preset],
     mode: SubmitMode,
-    form_error: &str,
-) -> SheetAction {
+) -> FormAction {
     if let Some(paths) = ui.file_dialog_result(SOURCE_FOLDER_DIALOG)
         && let Some(path) = paths.first()
         && draft.checked_files.is_empty()
@@ -54,208 +53,289 @@ pub fn new_task_form(
         }
     }
     let t = ui.theme();
-    let picked = draft.checked_files.len();
-    let mut show_files = draft.show_checked_files;
-    render_form_error(ui, form_error);
-    ui.scroll().fill().children(|ui| {
-        ui.column().w_fill().pb(12).gap(10).children(|ui| {
-            if picked == 0 {
-                let old = draft.source.clone();
-                let suggestions = smart_dir_suggestions(&draft.source, workspace_dir, None, false);
-                ui.field(tr(lang, "源目录或视频文件", "Source folder or video"))
-                    .required()
-                    .children(|ui| {
-                        folder_field(
-                            ui,
-                            lang,
-                            &mut draft.source,
-                            SOURCE_FOLDER_DIALOG,
-                            tr(lang, "输入源路径", "Enter source path"),
-                            workspace_dir,
-                            &suggestions,
-                        );
-                    });
-                if old != draft.source {
-                    sync_output_with_source(draft, &old);
-                }
-            } else {
-                let label = tf!(
-                    lang,
-                    "仅处理勾选的 {picked} 个文件",
-                    "Only the {picked} checked files"
-                );
-                if picked <= 3 {
-                    section_label(ui, &label);
-                    checked_files(ui, &draft.checked_files, workspace_dir);
-                } else {
-                    ui.collapsible(label)
-                        .open(&mut show_files)
-                        .children(|ui| checked_files(ui, &draft.checked_files, workspace_dir));
-                }
-            }
-            let source_hint = expand_home(&draft.source);
-            let suggestions =
-                smart_dir_suggestions(&draft.output, workspace_dir, Some(&source_hint), true);
-            ui.field(tr(lang, "输出位置", "Output location"))
-                .children(|ui| {
-                    folder_field(
-                        ui,
-                        lang,
-                        &mut draft.output,
-                        OUTPUT_FOLDER_DIALOG,
-                        tr(lang, "源目录下的 result", "result next to source"),
-                        workspace_dir,
-                        &suggestions,
-                    );
-                });
-            ui.grid_cols(2).gap(10).children(|ui| {
-                ui.field(tr(lang, "任务名称", "Task name")).children(|ui| {
-                    ui.text_input(&mut draft.queue_name)
-                        .placeholder(tr(lang, "自动命名", "Automatic name"))
-                        .small()
-                        .w_fill();
-                });
-                ui.field(tr(lang, "转码预设", "Transcode preset"))
-                    .children(|ui| {
-                        if presets.is_empty() {
-                            ui.text(tr(lang, "暂无预设", "No presets"))
-                                .text_sm()
-                                .muted();
-                        } else {
-                            let options: Vec<_> = presets
-                                .iter()
-                                .map(|preset| preset.name.as_str())
-                                .enumerate()
-                                .collect();
-                            ui.select(&mut draft.preset, &options).small().w_fill();
-                        }
-                    });
+    ui.row().fill().min_h(0).children(|ui| {
+        ui.column()
+            .w(312)
+            .h_fill()
+            .min_h(0)
+            .bg(t.background)
+            .children(|ui| {
+                input_panel(ui, lang, draft, workspace_dir);
             });
-            divider(ui);
-            ui.row().w_fill().gap(6).items_center().children(|ui| {
-                ui.icon(IconName::FileText)
-                    .size(16)
-                    .text_color(t.muted_foreground);
-                if ui
-                    .switch(
-                        &mut draft.add_subtitle,
-                        tr(lang, "添加字幕", "Add subtitles"),
-                    )
-                    .changed()
-                    && draft.add_subtitle
-                    && draft.groups.is_empty()
-                {
-                    draft.groups.push(empty_subtitle_group());
-                }
-                ui.spacer();
-                if draft.add_subtitle
-                    && ghost_icon(
-                        ui,
-                        IconName::Plus,
-                        tr(lang, "添加字幕轨", "Add subtitle track"),
-                    )
-                {
-                    draft.groups.push(empty_subtitle_group());
-                }
-            });
-            if draft.add_subtitle {
-                let language_options: Vec<_> = (0..LANGUAGES.len())
-                    .map(|index| (index, language_label(lang, index)))
-                    .collect();
-                let mut remove = None;
-                for (index, row) in draft.groups.iter_mut().enumerate() {
-                    ui.key(index, |ui| {
-                        if subtitle_group(ui, lang, index, row, &language_options, workspace_dir) {
-                            remove = Some(index);
-                        }
-                    });
-                }
-                if let Some(index) = remove {
-                    draft.groups.remove(index);
-                }
-            }
-            divider(ui);
-            ui.row().w_fill().gap(6).items_center().children(|ui| {
-                ui.icon(IconName::FileFont)
-                    .size(16)
-                    .text_color(t.muted_foreground);
-                ui.switch(&mut draft.add_fonts, tr(lang, "内嵌字体", "Embed fonts"));
-            });
-            if draft.add_fonts {
-                ui.field(tr(lang, "字体目录（MKV / MKA）", "Font folder (MKV / MKA)"))
-                    .required()
-                    .children(|ui| {
-                        folder_field(
-                            ui,
-                            lang,
-                            &mut draft.fonts_dir,
-                            FONTS_FOLDER_DIALOG,
-                            tr(lang, "选择字体目录", "Choose font folder"),
-                            workspace_dir,
-                            &[],
-                        );
-                    });
-                draft.sync_fonts(&expand_home(&draft.fonts_dir));
-                font_list(ui, lang, draft);
-            }
-            divider(ui);
-            ui.checkbox(
-                &mut draft.overwrite,
-                tr(
-                    lang,
-                    "本次允许覆盖已有输出",
-                    "Allow overwriting outputs for this task",
-                ),
-            );
+        ui.column().w(1).h_fill().bg(t.border).children(|_| {});
+        scroll_options(ui, |ui| {
+            task_options(ui, lang, draft, workspace_dir, presets);
         });
     });
-    draft.show_checked_files = show_files;
-    let count = if picked > 0 {
-        Some(picked)
-    } else {
-        draft.source_count.update(&draft.source, &draft.output)
-    };
-    let hint = if let Some(count) = count {
+    let hint = if let Some(files) = draft.input_files() {
+        let count = files.len();
         tf!(
             lang,
             "{count} 个输入 → {count} 个输出",
             "{count} inputs → {count} outputs"
         )
-    } else if draft.source_count.is_pending() {
+    } else if draft.source_preview.is_pending() {
         ui.request_repaint_after(std::time::Duration::from_millis(100));
-        tr(lang, "正在统计输入", "Counting inputs").into()
+        tr(lang, "正在扫描文件…", "Scanning files…").into()
     } else {
         tr(lang, "请选择有效的源路径", "Choose a valid source path").into()
     };
-    sheet_footer(ui, lang, &hint, mode, IconName::Plus)
+    form_footer(ui, lang, &hint, mode, IconName::Plus)
 }
 
-fn checked_files(ui: &mut Ui<'_>, files: &[PathBuf], workspace: &Path) {
+fn input_panel(ui: &mut Ui<'_>, lang: Lang, draft: &mut TaskDraft, workspace: &Path) {
     let t = ui.theme();
-    ui.column()
-        .w_fill()
-        .p(8)
-        .gap(4)
-        .rounded(t.radius)
-        .bg(t.surface)
-        .children(|ui| {
-            for path in files {
-                let label = path
-                    .strip_prefix(workspace)
-                    .unwrap_or(path)
-                    .to_string_lossy();
-                ui.row().w_fill().gap(7).items_center().children(|ui| {
-                    ui.icon(IconName::FileVideo)
-                        .size(14)
-                        .text_color(t.muted_foreground);
-                    ui.text(label)
-                        .text_sm()
-                        .w_fill()
-                        .truncate()
-                        .tooltip(path.to_string_lossy());
+    let explicit = !draft.checked_files.is_empty();
+    if !explicit {
+        let old = draft.source.clone();
+        let suggestions = smart_dir_suggestions(&draft.source, workspace, None, false);
+        ui.column().w_fill().px(16).pt(16).children(|ui| {
+            ui.field(tr(lang, "源目录或视频文件", "Source folder or video"))
+                .required()
+                .children(|ui| {
+                    folder_field(
+                        ui,
+                        lang,
+                        &mut draft.source,
+                        SOURCE_FOLDER_DIALOG,
+                        tr(lang, "输入源路径", "Enter source path"),
+                        workspace,
+                        &suggestions,
+                    );
                 });
+        });
+        if old != draft.source {
+            sync_output_with_source(draft, &old);
+        }
+        draft.source_preview.update(&draft.source, &draft.output);
+    }
+    let Some(files) = draft.input_files() else {
+        return;
+    };
+    let title = if explicit {
+        tr(lang, "已选文件", "Selected files")
+    } else {
+        tr(lang, "输入文件", "Input files")
+    };
+    ui.row()
+        .w_fill()
+        .px(16)
+        .pt(16)
+        .pb(8)
+        .gap(8)
+        .items_center()
+        .children(|ui| {
+            ui.text(title).font_semibold();
+            ui.row()
+                .px(7)
+                .py(2)
+                .rounded(t.radius_sm)
+                .bg(t.accent.alpha(0.12))
+                .children(|ui| {
+                    ui.text(files.len())
+                        .text_sm()
+                        .font_medium()
+                        .tabular_nums(true)
+                        .text_color(t.accent);
+                });
+        });
+    if files.is_empty() {
+        ui.column().fill().center().children(|ui| {
+            ui.empty(tr(lang, "没有视频文件", "No videos here"))
+                .icon(IconName::FileVideo);
+        });
+        return;
+    }
+    let mut remove = None;
+    let height = (t.control_height_sm + 8.0).max(34.0);
+    ui.list(files.len())
+        .fill()
+        .row_height(height)
+        .scrollbar(cpui::Scrollbar::Auto)
+        .scrollbar_gutter()
+        .show(|ui, index| {
+            if input_row(ui, lang, &files[index], workspace, height, files.len() > 1) {
+                remove = Some(index);
             }
         });
+    if let Some(index) = remove {
+        draft.remove_input(index);
+        ui.request_repaint();
+    }
+}
+
+fn input_row(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    path: &Path,
+    workspace: &Path,
+    height: f32,
+    removable: bool,
+) -> bool {
+    let t = ui.theme();
+    // 工作区以外的文件优先显示文件名，避免长绝对路径挤掉可区分的部分。
+    let label = path
+        .strip_prefix(workspace)
+        .map(Path::as_os_str)
+        .unwrap_or_else(|_| path.file_name().unwrap_or(path.as_os_str()))
+        .to_string_lossy();
+    let tip = if removable {
+        tr(lang, "从本次任务移除", "Remove from this task")
+    } else {
+        tr(lang, "至少保留一个文件", "Keep at least one file")
+    };
+    ui.row()
+        .w_fill()
+        .h(height)
+        .pl(16)
+        .gap(8)
+        .items_center()
+        .hover(|s| s.bg(t.muted))
+        .children(|ui| {
+            ui.icon(IconName::FileVideo)
+                .size(15)
+                .text_color(t.muted_foreground);
+            ui.text(&label)
+                .w_fill()
+                .text_sm()
+                .truncate()
+                .tooltip(path.to_string_lossy());
+            ui.button(tip)
+                .icon(IconName::Close)
+                .small()
+                .ghost()
+                .icon_only()
+                .aria_label(tf!(lang, "移除 {label}", "Remove {label}"))
+                .tooltip(tip)
+                .disabled(!removable)
+                .clicked()
+        })
+}
+
+fn task_options(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    draft: &mut TaskDraft,
+    workspace_dir: &Path,
+    presets: &[otter_core::model::Preset],
+) {
+    let t = ui.theme();
+    ui.column().w_fill().gap(14).children(|ui| {
+        ui.grid_cols(2).gap(10).children(|ui| {
+            ui.field(tr(lang, "任务名称", "Task name")).children(|ui| {
+                ui.text_input(&mut draft.queue_name)
+                    .placeholder(tr(lang, "自动命名", "Automatic name"))
+                    .small()
+                    .w_fill();
+            });
+            ui.field(tr(lang, "转码预设", "Transcode preset"))
+                .children(|ui| {
+                    if presets.is_empty() {
+                        ui.text(tr(lang, "暂无预设", "No presets"))
+                            .text_sm()
+                            .muted();
+                    } else {
+                        let options: Vec<_> = presets
+                            .iter()
+                            .map(|preset| preset.name.as_str())
+                            .enumerate()
+                            .collect();
+                        ui.select(&mut draft.preset, &options).small().w_fill();
+                    }
+                });
+        });
+        let source_hint = expand_home(&draft.source);
+        let suggestions =
+            smart_dir_suggestions(&draft.output, workspace_dir, Some(&source_hint), true);
+        ui.field(tr(lang, "输出位置", "Output location"))
+            .children(|ui| {
+                folder_field(
+                    ui,
+                    lang,
+                    &mut draft.output,
+                    OUTPUT_FOLDER_DIALOG,
+                    tr(lang, "源目录下的 result", "result next to source"),
+                    workspace_dir,
+                    &suggestions,
+                );
+            });
+        divider(ui);
+        ui.row().w_fill().gap(6).items_center().children(|ui| {
+            ui.icon(IconName::FileText)
+                .size(16)
+                .text_color(t.muted_foreground);
+            if ui
+                .switch(
+                    &mut draft.add_subtitle,
+                    tr(lang, "添加字幕", "Add subtitles"),
+                )
+                .changed()
+                && draft.add_subtitle
+                && draft.groups.is_empty()
+            {
+                draft.groups.push(empty_subtitle_group());
+            }
+            ui.spacer();
+            if draft.add_subtitle
+                && ghost_icon(
+                    ui,
+                    IconName::Plus,
+                    tr(lang, "添加字幕轨", "Add subtitle track"),
+                )
+            {
+                draft.groups.push(empty_subtitle_group());
+            }
+        });
+        if draft.add_subtitle {
+            let language_options: Vec<_> = (0..LANGUAGES.len())
+                .map(|index| (index, language_label(lang, index)))
+                .collect();
+            let mut remove = None;
+            for (index, row) in draft.groups.iter_mut().enumerate() {
+                ui.key(index, |ui| {
+                    if subtitle_group(ui, lang, index, row, &language_options, workspace_dir) {
+                        remove = Some(index);
+                    }
+                });
+            }
+            if let Some(index) = remove {
+                draft.groups.remove(index);
+            }
+        }
+        divider(ui);
+        ui.row().w_fill().gap(6).items_center().children(|ui| {
+            ui.icon(IconName::FileFont)
+                .size(16)
+                .text_color(t.muted_foreground);
+            ui.switch(&mut draft.add_fonts, tr(lang, "内嵌字体", "Embed fonts"));
+        });
+        if draft.add_fonts {
+            ui.field(tr(lang, "字体目录（MKV / MKA）", "Font folder (MKV / MKA)"))
+                .required()
+                .children(|ui| {
+                    folder_field(
+                        ui,
+                        lang,
+                        &mut draft.fonts_dir,
+                        FONTS_FOLDER_DIALOG,
+                        tr(lang, "选择字体目录", "Choose font folder"),
+                        workspace_dir,
+                        &[],
+                    );
+                });
+            draft.sync_fonts(&expand_home(&draft.fonts_dir));
+            font_list(ui, lang, draft);
+        }
+        divider(ui);
+        ui.checkbox(
+            &mut draft.overwrite,
+            tr(
+                lang,
+                "本次允许覆盖已有输出",
+                "Allow overwriting outputs for this task",
+            ),
+        );
+    });
 }
 
 fn folder_field(
@@ -318,7 +398,7 @@ fn subtitle_group(
         .p(9)
         .gap(7)
         .rounded(t.radius)
-        .bg(t.surface)
+        .bg(t.background)
         .children(|ui| {
             let mut remove = false;
             ui.row().w_fill().gap(6).items_center().children(|ui| {
@@ -430,7 +510,7 @@ fn font_list(ui: &mut Ui<'_>, lang: Lang, draft: &TaskDraft) {
             .gap(2)
             .p(8)
             .rounded(t.radius)
-            .bg(t.surface),
+            .bg(t.background),
     )
     .children(|ui| {
         for path in draft.font_files.iter().take(FONT_LIST_LIMIT) {

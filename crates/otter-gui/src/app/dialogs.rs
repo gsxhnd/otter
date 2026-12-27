@@ -6,16 +6,11 @@ use crate::i18n::tr;
 use crate::model::{ExtractDraft, FormSnapshot, TaskDraft};
 use crate::tf;
 use crate::views::settings::shortcut_list;
-use crate::views::sheets::{SheetAction, SubmitMode, extract_form, new_task_form};
+use crate::views::sheets::{FormAction, SubmitMode, TaskDialog, extract_form, new_task_form};
 
 use super::{
     DELETE_FILE, DELETE_PRESET, DELETE_TASK, EXTRACT_TASK, NEW_TASK, RENAME_TASK, SHORTCUTS, Shell,
 };
-
-enum TaskSheet {
-    Video,
-    Extract,
-}
 
 impl Shell {
     pub fn open_new_task(&mut self, ui: &mut Ui<'_>) {
@@ -120,8 +115,8 @@ impl Shell {
     }
 
     pub(super) fn overlays(&mut self, ui: &mut Ui<'_>) {
-        self.task_sheet(ui, TaskSheet::Video);
-        self.task_sheet(ui, TaskSheet::Extract);
+        self.task_dialog(ui, TaskDialog::Video);
+        self.task_dialog(ui, TaskDialog::Extract);
         self.rename_dialog(ui);
         self.delete_task_dialog(ui);
         self.delete_preset_dialog(ui);
@@ -129,7 +124,7 @@ impl Shell {
         self.shortcuts_dialog(ui);
     }
 
-    fn task_sheet(&mut self, ui: &mut Ui<'_>, sheet: TaskSheet) {
+    fn task_dialog(&mut self, ui: &mut Ui<'_>, dialog: TaskDialog) {
         let lang = self.settings.lang;
         let mode = if self.edit_target.is_some() {
             SubmitMode::Edit
@@ -138,38 +133,31 @@ impl Shell {
         } else {
             SubmitMode::Queue
         };
-        let (key, width) = match sheet {
-            TaskSheet::Video => (NEW_TASK, 480.0),
-            TaskSheet::Extract => (EXTRACT_TASK, 440.0),
+        let key = match dialog {
+            TaskDialog::Video => NEW_TASK,
+            TaskDialog::Extract => EXTRACT_TASK,
         };
-        let title = match (&sheet, mode) {
-            (TaskSheet::Video, SubmitMode::Edit) => tr(lang, "修改任务", "Edit Task"),
-            (TaskSheet::Video, _) => tr(lang, "新建任务", "New Task"),
-            (TaskSheet::Extract, SubmitMode::Edit) => tr(lang, "修改提取任务", "Edit extract task"),
-            (TaskSheet::Extract, _) => tr(lang, "提取单个文件", "Extract one file"),
+        let title = match (dialog, mode) {
+            (TaskDialog::Video, SubmitMode::Edit) => tr(lang, "修改任务", "Edit Task"),
+            (TaskDialog::Video, _) => tr(lang, "新建任务", "New Task"),
+            (TaskDialog::Extract, SubmitMode::Edit) => {
+                tr(lang, "修改提取任务", "Edit extract task")
+            }
+            (TaskDialog::Extract, _) => tr(lang, "提取单个文件", "Extract one file"),
         };
-        let mut action = SheetAction::None;
-        ui.sheet(key).title(title).size(width).children(|ui| {
+        let action = dialog.show(ui, key, lang, title, &self.form_error, |ui| {
             let workspace = &self.engine.workspace_dir;
-            action = match sheet {
-                TaskSheet::Video => new_task_form(
+            match dialog {
+                TaskDialog::Video => new_task_form(
                     ui,
                     lang,
                     &mut self.draft,
                     workspace,
                     &self.engine.presets,
                     mode,
-                    &self.form_error,
                 ),
-                TaskSheet::Extract => extract_form(
-                    ui,
-                    lang,
-                    &mut self.extract,
-                    workspace,
-                    mode,
-                    &self.form_error,
-                ),
-            };
+                TaskDialog::Extract => extract_form(ui, lang, &mut self.extract, workspace, mode),
+            }
         });
         if ui.dialog_dismissed(key) {
             self.form_error.clear();
@@ -177,13 +165,13 @@ impl Shell {
             return;
         }
         match action {
-            SheetAction::None => return,
-            SheetAction::Cancel => {}
-            SheetAction::Submit => {
+            FormAction::None => return,
+            FormAction::Cancel => {}
+            FormAction::Submit => {
                 let edit_id = self.edit_target.as_deref();
-                let result = match sheet {
-                    TaskSheet::Video => self.engine.save_task(&self.draft, edit_id),
-                    TaskSheet::Extract => self.engine.save_extract_task(&self.extract, edit_id),
+                let result = match dialog {
+                    TaskDialog::Video => self.engine.save_task(&self.draft, edit_id),
+                    TaskDialog::Extract => self.engine.save_extract_task(&self.extract, edit_id),
                 };
                 match result {
                     Ok(id) => self.task_saved(ui, &id, mode),

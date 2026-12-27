@@ -9,7 +9,7 @@ mod source;
 mod task;
 mod workspace;
 
-pub(crate) use source::{SourceCount, expand_home, extract_output};
+pub(crate) use source::{SourcePreview, expand_home, extract_output};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

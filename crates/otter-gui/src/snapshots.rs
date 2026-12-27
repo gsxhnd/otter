@@ -142,16 +142,26 @@ impl App for WithDialog {
 }
 
 fn render_dialog(shell: Shell, theme: Theme, key: &'static str, name: &str) {
-    render_dialog_sized(shell, theme, key, name, 760.0);
+    render_dialog_sized(shell, theme, key, name, (1180.0, 760.0), false);
 }
 
-/// 表单很长时用更高的窗口渲染，才能在一张图里看全所有分区。
-fn render_dialog_sized(shell: Shell, theme: Theme, key: &'static str, name: &str, height: f32) {
-    let mut target = Offscreen::new(1180.0, height, 2.0).expect("离屏渲染目标");
+fn render_dialog_sized(
+    shell: Shell,
+    theme: Theme,
+    key: &'static str,
+    name: &str,
+    (width, height): (f32, f32),
+    scroll_to_fonts: bool,
+) {
+    let mut target = Offscreen::new(width, height, 2.0).expect("离屏渲染目标");
     let mut ctx = Context::new(theme);
     let mut app = WithDialog { shell, key };
-    // 弹窗状态在帧末生效，滑入动画要跑完才会停在最终位置。
-    for _ in 0..40 {
+    // 弹窗状态在帧末生效，打开动画要跑完才会停在最终位置。
+    for frame in 0..40 {
+        if scroll_to_fonts && frame == 25 {
+            ctx.input.pointer = Some((width * 0.65, height * 0.5));
+            ctx.input.scroll = 2000.0;
+        }
         ctx.frame(&mut target, &mut app);
         std::thread::sleep(std::time::Duration::from_millis(16));
     }
@@ -179,11 +189,6 @@ fn build_shell_with(with_tasks: bool) -> Shell {
     std::fs::create_dir_all(&workspace).unwrap();
     std::fs::create_dir_all(workspace.join("result")).unwrap();
 
-    // 不读用户自己的 shell 配置。
-    unsafe {
-        std::env::set_var("OTTER_SHELL_CONFIG", root.join("shell.conf"));
-    }
-
     fixture_video(&workspace, "ep01.mp4", 3);
     fixture_video(&workspace, "ep02.mp4", 4);
     fixture_video(&workspace, "ep03.mp4", 5);
@@ -205,7 +210,7 @@ fn build_shell_with(with_tasks: bool) -> Shell {
                 engine.probes.insert(path, info);
             }
         }
-        return Shell::new(engine);
+        return Shell::with_settings(engine, settings::Settings::default());
     }
 
     let output = workspace.join("result");
@@ -294,7 +299,7 @@ fn build_shell_with(with_tasks: bool) -> Shell {
         }
     }
 
-    Shell::new(engine)
+    Shell::with_settings(engine, settings::Settings::default())
 }
 
 #[test]
@@ -371,7 +376,7 @@ fn snapshots_render_every_page() {
         640.0,
     );
     shell.settings.font_size = 20;
-    let (_, large_type) = settings::themes(&shell.settings);
+    let (large_light, large_type) = settings::themes(&shell.settings);
     render_at_size(
         &mut shell,
         large_type,
@@ -381,6 +386,15 @@ fn snapshots_render_every_page() {
     );
     shell.page = Page::Queue;
     render_at_size(&mut shell, large_type, "queue-large-type", 1000.0, 640.0);
+    shell.page = Page::Settings;
+    shell.settings_section = SettingsSection::Shortcuts;
+    render_at_size(
+        &mut shell,
+        large_light,
+        "shortcuts-large-light",
+        1000.0,
+        640.0,
+    );
     shell.settings.font_size = 13;
     shell.settings.lang = Lang::Zh;
 
@@ -433,6 +447,30 @@ fn snapshots_render_every_page() {
         dark,
         NEW_TASK,
         "new-task-subtitles-fonts-dark",
-        1500.0,
+        (1180.0, 760.0),
+        true,
+    );
+
+    let mut batch = build_shell_with(false);
+    batch.page = Page::Workspace;
+    batch.draft.checked_files = (1..=40)
+        .map(|i| {
+            batch
+                .engine
+                .workspace_dir
+                .join(format!("第 1 季/第 {i:02} 集 - 山河与海.mkv"))
+        })
+        .collect();
+    batch.draft.add_subtitle = true;
+    batch.draft.groups = vec![empty_subtitle_group(); 3];
+    batch.settings.font_size = 20;
+    let (large_light, _) = settings::themes(&batch.settings);
+    render_dialog_sized(
+        batch,
+        large_light,
+        NEW_TASK,
+        "new-task-large-light",
+        (1000.0, 640.0),
+        false,
     );
 }

@@ -46,21 +46,21 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// 输入数量仅供表单预览；提交仍重新检查实际输入与输出冲突。
+/// 在后台生成输入清单。未修改的目录任务提交时仍会重新扫描。
 #[derive(Default)]
-pub struct SourceCount {
+pub struct SourcePreview {
     request: Option<(String, String)>,
-    receiver: Option<Receiver<Option<usize>>>,
-    count: Option<usize>,
+    receiver: Option<Receiver<Option<Vec<PathBuf>>>>,
+    pub files: Option<Vec<PathBuf>>,
 }
 
-impl SourceCount {
-    pub fn update(&mut self, source: &str, output: &str) -> Option<usize> {
+impl SourcePreview {
+    pub fn update(&mut self, source: &str, output: &str) {
         if let Some(receiver) = &self.receiver {
             match receiver.try_recv() {
-                Ok(count) => self.count = count,
-                Err(TryRecvError::Empty) => return None,
-                Err(TryRecvError::Disconnected) => self.count = None,
+                Ok(files) => self.files = files,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => self.files = None,
             }
             self.receiver = None;
         }
@@ -71,22 +71,19 @@ impl SourceCount {
                 last_source == source && last_output == output
             })
         {
-            return self.count;
+            return;
         }
         let (source, output) = (source.to_owned(), output.to_owned());
         self.request = Some((source.clone(), output.clone()));
-        self.count = None;
+        self.files = None;
         let (sender, receiver) = mpsc::channel();
         self.receiver = Some(receiver);
         std::thread::spawn(move || {
             let source = expand_home(&source);
             let output = task_output(&source, &output);
-            let count = task_inputs(&source, &output, &[])
-                .ok()
-                .map(|files| files.len());
-            let _ = sender.send(count);
+            let files = task_inputs(&source, &output, &[]).ok().map(Cow::into_owned);
+            let _ = sender.send(files);
         });
-        None
     }
 
     pub fn is_pending(&self) -> bool {
