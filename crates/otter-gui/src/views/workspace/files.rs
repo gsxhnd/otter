@@ -1,10 +1,11 @@
 use super::tree::{TreeRow, build_tree, flatten_tree, lazy_tree_rows};
+use crate::app::Shell;
 use crate::components::divider;
 use crate::i18n::{Lang, tr};
 use crate::model::FileEntry;
 use crate::settings::selected_fill;
 use crate::tf;
-use cpui::{Align, IconName, Style, Ui};
+use cpui::{Align, IconName, Input, Shortcut, Style, Ui};
 use otter_core::media::{DirListing, MediaInfo, format_size};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ pub(super) enum FileAction {
 #[derive(Default)]
 pub(super) struct FileEvents {
     pub cursor: Option<usize>,
+    pub anchor: Option<usize>,
     pub toggles: Vec<(usize, bool)>,
     pub expand: Option<PathBuf>,
     pub enter: Option<PathBuf>,
@@ -30,6 +32,44 @@ pub(super) struct FileEvents {
     pub menu: Option<(usize, FileAction)>,
     pub visible: Vec<usize>,
     pub file_count: usize,
+}
+
+impl FileEvents {
+    fn set_checked(&mut self, indices: &[usize], checked: bool) {
+        self.toggles.extend(indices.iter().map(|&i| (i, checked)));
+    }
+
+    fn click_file(
+        &mut self,
+        input: &Input,
+        checkable: &[usize],
+        index: usize,
+        file: &FileEntry,
+        checkbox_changed: bool,
+    ) {
+        if !checkbox_changed {
+            self.cursor = Some(index);
+        }
+        if file.product {
+            self.anchor = None;
+            return;
+        }
+
+        if input.shift {
+            // 用目录树的显示顺序连选，包含滚动区域外的行。再次按 Shift 时沿用同一起点。
+            let position = |file| checkable.iter().position(|&i| i == file);
+            if let Some(start) = self.anchor.and_then(position)
+                && let Some(end) = position(index)
+            {
+                self.set_checked(&checkable[start.min(end)..=start.max(end)], true);
+                return;
+            }
+            self.toggles.push((index, true));
+        } else if checkbox_changed || input.command {
+            self.toggles.push((index, !file.selected));
+        }
+        self.anchor = Some(index);
+    }
 }
 
 #[expect(clippy::too_many_arguments)]
@@ -44,6 +84,7 @@ pub(super) fn files_panel(
     show_products: bool,
     expanded: &mut HashSet<PathBuf>,
     cursor: Option<usize>,
+    anchor: Option<usize>,
     pane_width: f32,
     compact: bool,
 ) -> FileEvents {
@@ -88,6 +129,11 @@ pub(super) fn files_panel(
         .copied()
         .filter(|&index| !files[index].product)
         .collect();
+    events.anchor = anchor.filter(|index| checkable.contains(index));
+    if ui.shortcut_pressed(Shortcut::command('a')) && !Shell::modal_open(ui) {
+        events.anchor = None;
+        events.set_checked(&checkable, true);
+    }
     let mut all = !checkable.is_empty() && checkable.iter().all(|&index| files[index].selected);
     let mixed = !all && checkable.iter().any(|&index| files[index].selected);
     events.file_count = displayed.len();
@@ -113,9 +159,8 @@ pub(super) fn files_panel(
                         .indeterminate(mixed)
                         .changed()
                     {
-                        events
-                            .toggles
-                            .extend(checkable.iter().map(|&index| (index, all)));
+                        events.anchor = None;
+                        events.set_checked(&checkable, all);
                     }
                 });
                 ui.text(tr(lang, "名称", "Name"))
@@ -262,18 +307,13 @@ pub(super) fn files_panel(
                                     .children(|_| {});
                                 }
                                 ui.row().w(check_width).items_center().children(|ui| {
-                                    if !file.product
-                                        && ui
-                                            .checkbox(&mut checked, "")
-                                            .aria_label(tf!(
-                                                lang,
-                                                "勾选 {}",
-                                                "Select {}",
-                                                file.name
-                                            ))
-                                            .changed()
-                                    {
-                                        events.toggles.push((*index, checked));
+                                    if !file.product {
+                                        ui.checkbox(&mut checked, "").aria_label(tf!(
+                                            lang,
+                                            "勾选 {}",
+                                            "Select {}",
+                                            file.name
+                                        ));
                                     }
                                 });
                                 ui.row()
@@ -305,8 +345,9 @@ pub(super) fn files_panel(
                                     ],
                                 );
                             });
-                        if response.clicked() && checked == file.selected {
-                            events.cursor = Some(*index);
+                        let toggled = checked != file.selected;
+                        if toggled || response.clicked() {
+                            events.click_file(ui.input(), &checkable, *index, file, toggled);
                         }
                         if let Some(action) = file_menu(ui, &response, lang, file.product) {
                             events.cursor = Some(*index);

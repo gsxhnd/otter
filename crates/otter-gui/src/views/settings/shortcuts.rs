@@ -4,6 +4,12 @@ use cpui::{IconName, Shortcut, Style, Ui};
 
 pub(crate) fn shortcut_list(ui: &mut Ui<'_>, lang: Lang) {
     let key = |shortcut: Shortcut| shortcut.to_string();
+    let click = tr(lang, "单击", "Click");
+    let modifier = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl"
+    };
     ui.column().w_fill().gap(14).children(|ui| {
         shortcut_group(
             ui,
@@ -21,11 +27,6 @@ pub(crate) fn shortcut_list(ui: &mut Ui<'_>, lang: Lang) {
                     key(Shortcut::command('e')),
                 ),
                 (
-                    IconName::Edit,
-                    tr(lang, "编辑工作区路径", "Edit workspace path"),
-                    key(Shortcut::command('l')),
-                ),
-                (
                     IconName::Refresh,
                     tr(lang, "刷新数据", "Refresh"),
                     key(Shortcut::command('r')),
@@ -39,6 +40,33 @@ pub(crate) fn shortcut_list(ui: &mut Ui<'_>, lang: Lang) {
                     IconName::Palette,
                     tr(lang, "切换浅色 / 深色主题", "Toggle light / dark theme"),
                     key(Shortcut::command('l').shift()),
+                ),
+            ],
+        );
+        shortcut_group(
+            ui,
+            IconName::FolderOpen,
+            tr(lang, "文件工作区", "FILE WORKSPACE"),
+            &[
+                (
+                    IconName::Checklist,
+                    tr(lang, "连续勾选文件", "Select a range of files"),
+                    format!("Shift + {click}"),
+                ),
+                (
+                    IconName::FileVideo,
+                    tr(lang, "切换单个文件的勾选状态", "Toggle file selection"),
+                    format!("{modifier} + {click}"),
+                ),
+                (
+                    IconName::Checklist,
+                    tr(lang, "全选可见源文件", "Select all visible sources"),
+                    key(Shortcut::command('a')),
+                ),
+                (
+                    IconName::Edit,
+                    tr(lang, "编辑工作区路径", "Edit workspace path"),
+                    key(Shortcut::command('l')),
                 ),
             ],
         );
@@ -115,7 +143,7 @@ fn shortcut_row(ui: &mut Ui<'_>, icon: IconName, label: &str, key: &str) {
         .w_fill()
         .gap(10)
         .items_center()
-        .py(7)
+        .py(3)
         .justify_between()
         .children(|ui| {
             ui.row().gap(10).items_center().children(|ui| {

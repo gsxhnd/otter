@@ -3,6 +3,8 @@
 mod files;
 mod info;
 mod path_bar;
+#[cfg(test)]
+mod tests;
 mod tree;
 
 use crate::app::{DELETE_FILE, Shell};
@@ -202,6 +204,7 @@ impl Shell {
                 self.settings.show_products,
                 expanded,
                 self.ws_cursor,
+                self.ws_anchor,
                 list_width,
                 self.settings.compact,
             )
@@ -237,6 +240,7 @@ impl Shell {
             }
             workspace_footer(ui, lang, events.file_count, &self.files);
         });
+        self.ws_anchor = events.anchor;
         if events.tree_changed || self.ws_cursor != events.cursor || !events.toggles.is_empty() {
             self.ws_cursor = events.cursor;
             for (index, checked) in events.toggles {

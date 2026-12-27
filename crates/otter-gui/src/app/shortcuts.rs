@@ -10,15 +10,18 @@ use super::{
 };
 
 impl Shell {
-    pub(super) fn shortcuts(&mut self, ui: &mut Ui<'_>) {
-        let modal = ui.is_dialog_open(NEW_TASK)
+    pub(crate) fn modal_open(ui: &Ui<'_>) -> bool {
+        ui.is_dialog_open(NEW_TASK)
             || ui.is_dialog_open(EXTRACT_TASK)
             || ui.is_dialog_open(RENAME_TASK)
             || ui.is_dialog_open(DELETE_TASK)
             || ui.is_dialog_open(DELETE_PRESET)
             || ui.is_dialog_open(DELETE_FILE)
-            || ui.is_dialog_open(SHORTCUTS);
-        if modal {
+            || ui.is_dialog_open(SHORTCUTS)
+    }
+
+    pub(super) fn shortcuts(&mut self, ui: &mut Ui<'_>) {
+        if Self::modal_open(ui) {
             return;
         }
         if ui.shortcut_pressed(Shortcut::command('1')) {

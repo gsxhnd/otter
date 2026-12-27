@@ -39,6 +39,8 @@ pub struct Shell {
     /// 工作区文件（由 engine.files 与勾选状态合成）。
     pub files: Vec<FileEntry>,
     pub ws_cursor: Option<usize>,
+    /// Shift 连选起点，独立于自动聚焦的预览行。
+    pub ws_anchor: Option<usize>,
     pub ws_query: String,
     /// 展开的目录；目录内容只在展开时按需加载。
     pub ws_expanded: HashSet<PathBuf>,
@@ -66,13 +68,17 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(engine: Engine) -> Self {
+        Self::with_settings(engine, Settings::load())
+    }
+
+    pub(crate) fn with_settings(engine: Engine, settings: Settings) -> Self {
         let workspace = engine.workspace_dir.to_string_lossy().into_owned();
         let output = engine.workspace_dir.join("result");
         let output = output.to_string_lossy().into_owned();
         let mut shell = Self {
             engine,
             page: Page::Queue,
-            settings: Settings::load(),
+            settings,
             settings_section: SettingsSection::default(),
             previous_page: Page::Queue,
             settings_dirty: false,
@@ -83,6 +89,7 @@ impl Shell {
             detail_tab: 0,
             files: Vec::new(),
             ws_cursor: None,
+            ws_anchor: None,
             ws_query: String::new(),
             ws_expanded: HashSet::new(),
             ws_info_width: None,
@@ -105,20 +112,16 @@ impl Shell {
         shell
     }
 
-    /// 用 engine 当前已加载的文件重建列表，保留仍然存在的勾选状态与光标位置。
+    /// 展开目录会改变文件索引，按路径保留勾选状态、光标和连选起点。
     pub fn sync_files(&mut self) {
         let output_dir = self.engine.workspace_dir.join("result");
-        let cursor_path = self
-            .ws_cursor
-            .and_then(|index| self.files.get(index))
-            .map(|file| file.path.clone());
         let selected: HashSet<_> = self
             .files
             .iter()
             .filter(|file| file.selected && !file.product)
             .map(|file| &file.path)
             .collect();
-        self.files = self
+        let files: Vec<_> = self
             .engine
             .files
             .iter()
@@ -128,8 +131,13 @@ impl Shell {
                 entry
             })
             .collect();
-        self.ws_cursor =
-            cursor_path.and_then(|path| self.files.iter().position(|file| file.path == path));
+        let remap = |index: usize| {
+            let previous = self.files.get(index)?;
+            files.iter().position(|file| file.path == previous.path)
+        };
+        self.ws_cursor = self.ws_cursor.and_then(remap);
+        self.ws_anchor = self.ws_anchor.and_then(remap);
+        self.files = files;
     }
 
     /// 切换工作区目录：成功后重新扫描，失败时保留原目录并提示。
@@ -157,6 +165,7 @@ impl Shell {
             return false;
         }
         self.ws_expanded.clear();
+        self.ws_anchor = None;
         self.sync_files();
         ui.toast(tr(lang, "已切换工作区目录", "Workspace folder switched"))
             .success();
