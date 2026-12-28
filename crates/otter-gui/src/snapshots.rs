@@ -13,7 +13,7 @@ use std::process::Command;
 
 use cpui::{App, Context, Offscreen, Theme, Ui, Window};
 use otter_core::media;
-use otter_core::model::{LogLevel, LogLine, Status};
+use otter_core::model::{Attempt, LogLevel, LogLine, Status};
 use otter_core::store::Store;
 
 use crate::app::{EXTRACT_TASK, NEW_TASK, SHORTCUTS, Shell, empty_subtitle_group};
@@ -110,10 +110,18 @@ fn render(shell: &mut Shell, theme: Theme, name: &str) {
 }
 
 fn render_at_size(shell: &mut Shell, theme: Theme, name: &str, width: f32, height: f32) {
-    let mut target = Offscreen::new(width, height, 2.0).expect("离屏渲染目标");
+    let scale = 2;
+    let mut target = Offscreen::new(width, height, scale as f32).expect("离屏渲染目标");
     let mut ctx = Context::new(theme);
     ctx.frame(&mut target, shell);
     let snapshot = target.snapshot();
+    // 在面板中央取样：工具栏也要在边框内，上下外间距均为 8 px。
+    let pixel = |y: u32| snapshot.pixels[(y * snapshot.width + snapshot.width / 2) as usize];
+    let top = 8 * scale;
+    let bottom = snapshot.height - top - 1;
+    assert_ne!(pixel(top), pixel(top - 1), "{name} 缺少上边框");
+    assert_eq!(pixel(top), pixel(bottom), "{name} 上下边框未对齐");
+    assert_eq!(pixel(top - 1), pixel(bottom + 1), "{name} 上下外间距不一致");
     let path = std::env::temp_dir().join(format!("gui-{name}.bmp"));
     write_bmp(&path, snapshot.width, snapshot.height, &snapshot.pixels);
     println!(
@@ -122,6 +130,74 @@ fn render_at_size(shell: &mut Shell, theme: Theme, name: &str, width: f32, heigh
         snapshot.width,
         snapshot.height
     );
+}
+
+fn check_queue_interaction(shell: Shell, theme: Theme) -> Shell {
+    struct TestShell(Shell);
+
+    impl App for TestShell {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.0.ui(ui);
+            // CPUI 可能在同一帧重建多次，不能等到 Context::frame 返回后再拦截写入。
+            self.0.settings_dirty = false;
+        }
+    }
+
+    fn click(
+        ctx: &mut Context,
+        target: &mut Offscreen,
+        app: &mut TestShell,
+        x: f32,
+        y: f32,
+    ) -> cpui::FrameOutput {
+        ctx.frame(target, app);
+        ctx.input.pointer = Some((x, y));
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        ctx.frame(target, app);
+        ctx.input.down = false;
+        ctx.input.released = true;
+        ctx.frame(target, app)
+    }
+
+    let mut target = Offscreen::new(1180.0, 760.0, 1.0).unwrap();
+    let mut ctx = Context::new(theme);
+    let mut app = TestShell(shell);
+
+    // 先点击第二行，再从详情复制该行自己的输出路径。
+    app.0.selected_task = 0;
+    click(&mut ctx, &mut target, &mut app, 575.0, 313.0);
+    assert_eq!(app.0.selected_subtask, Some(1));
+    let copied = click(&mut ctx, &mut target, &mut app, 1102.0, 216.0).clipboard;
+    assert_eq!(
+        copied.as_deref(),
+        Some(app.0.engine.tasks[0].outputs[1].as_str())
+    );
+    click(&mut ctx, &mut target, &mut app, 531.0, 79.0);
+    assert_eq!(app.0.selected_subtask, None);
+
+    click(&mut ctx, &mut target, &mut app, 181.0, 33.0);
+    assert!(app.0.settings.sidebar_collapsed);
+    click(&mut ctx, &mut target, &mut app, 29.0, 70.0);
+    assert_eq!(app.0.page, Page::Workspace);
+    click(&mut ctx, &mut target, &mut app, 87.0, 33.0);
+    assert!(!app.0.settings.sidebar_collapsed);
+
+    app.0.page = Page::Queue;
+    app.0.selected_task = 1;
+    click(&mut ctx, &mut target, &mut app, 1012.0, 81.0);
+    assert_eq!(
+        app.0.edit_target.as_deref(),
+        Some(app.0.engine.tasks[1].id.as_str())
+    );
+    assert_eq!(app.0.draft.queue_name, "纪录片");
+    assert_eq!(app.0.draft.preset, 1);
+    // 点取消时没有写入已失败任务。
+    ctx.input.push_key(cpui::Key::Escape);
+    ctx.frame(&mut target, &mut app);
+    assert!(app.0.edit_target.is_none());
+    assert_eq!(app.0.engine.tasks[1].status, Status::Failed);
+    app.0
 }
 
 /// 带一个已打开弹窗的外壳。`App` 要求 `'static`，所以这里持有所有权。
@@ -284,11 +360,17 @@ fn build_shell_with(with_tasks: bool) -> Shell {
             sub.status = Status::Failed;
             sub.progress = 0.31;
         }
-        task.logs.push(LogLine {
+        let error = LogLine {
             time: "12:44:10".into(),
             level: LogLevel::Error,
             text: "ffmpeg 退出码 1：输出目录不可写".into(),
-        });
+        };
+        task.logs.push(error.clone());
+        task.attempts = vec![vec![Attempt {
+            status: Status::Failed,
+            duration: "00:01:02".into(),
+            logs: vec![error],
+        }]];
     }
 
     // 探测缓存直接填好，截图里就能看到流清单。
@@ -320,8 +402,12 @@ fn snapshots_render_every_page() {
     shell.detail_tab = 0;
     render(&mut shell, light, "queue-light");
     shell.selected_task = 1;
-    shell.detail_tab = 2;
+    shell.detail_tab = 0;
     render(&mut shell, dark, "queue-failed-dark");
+    shell.selected_subtask = Some(0);
+    render(&mut shell, dark, "queue-subtask-failed-dark");
+    shell.selected_subtask = None;
+    shell = check_queue_interaction(shell, dark);
     shell.selected_task = 0;
     shell.detail_tab = 0;
 
@@ -345,6 +431,17 @@ fn snapshots_render_every_page() {
 
     shell.page = Page::Presets;
     render(&mut shell, dark, "presets-dark");
+    shell.settings.sidebar_collapsed = true;
+    shell.settings.preset_font_size = 20;
+    render_at_size(
+        &mut shell,
+        light,
+        "presets-large-collapsed-light",
+        1000.0,
+        640.0,
+    );
+    shell.settings.preset_font_size = 15;
+    shell.settings.sidebar_collapsed = false;
 
     shell.page = Page::Settings;
     render(&mut shell, dark, "settings-dark");
@@ -386,6 +483,17 @@ fn snapshots_render_every_page() {
     );
     shell.page = Page::Queue;
     render_at_size(&mut shell, large_type, "queue-large-type", 1000.0, 640.0);
+    shell.settings.sidebar_collapsed = true;
+    shell.selected_subtask = Some(1);
+    render_at_size(
+        &mut shell,
+        large_light,
+        "queue-subtask-large-collapsed-light",
+        1000.0,
+        640.0,
+    );
+    shell.selected_subtask = None;
+    shell.settings.sidebar_collapsed = false;
     shell.page = Page::Settings;
     shell.settings_section = SettingsSection::Shortcuts;
     render_at_size(

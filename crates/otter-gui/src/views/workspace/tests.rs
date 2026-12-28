@@ -138,9 +138,46 @@ fn row_shortcuts_follow_filter_and_preserve_other_checks() {
 }
 
 #[test]
+fn path_click_replaces_address_and_parent_button_returns_to_workspace() {
+    let mut app = Workspace::new("path");
+    let root = app.shell.engine.workspace_dir.clone();
+    let child = root.join("2-clips");
+    app.click(810.0, 33.0);
+    app.ctx.input.text = child.to_string_lossy().into_owned();
+    app.frame();
+    assert_eq!(app.shell.ws_dir_input, child.to_string_lossy());
+    app.ctx.input.push_key(cpui::Key::Enter);
+    app.frame();
+    assert_eq!(app.shell.engine.workspace_dir, child);
+    app.click(239.0, 33.0);
+    assert_eq!(app.shell.engine.workspace_dir, root);
+}
+
+#[test]
+fn path_suggestion_click_enters_the_selected_directory() {
+    let mut app = Workspace::new("suggestion");
+    let child = app.shell.engine.workspace_dir.join("2-clips");
+    app.click(810.0, 33.0);
+    app.click(355.0, 67.0);
+    assert_eq!(app.shell.engine.workspace_dir, child);
+}
+
+#[test]
+fn refresh_button_rescans_the_current_folder() {
+    let mut app = Workspace::new("rescan");
+    let root = app.shell.engine.workspace_dir.clone();
+    let new_file = root.join("new.mp4");
+    fs::write(&new_file, []).unwrap();
+    assert!(!app.shell.engine.files.contains(&new_file));
+    app.click(267.0, 33.0);
+    assert_eq!(app.shell.engine.workspace_dir, root);
+    assert!(app.shell.engine.files.contains(&new_file));
+}
+
+#[test]
 fn select_all_respects_search_focus_and_dialogs() {
     let mut app = Workspace::new("focus");
-    app.click(930.0, 24.0); // 筛选输入框。
+    app.click(930.0, 33.0); // 筛选输入框。
     app.ctx.input.push_shortcut(Shortcut::command('a'));
     app.frame();
     assert!(app.selected().is_empty());

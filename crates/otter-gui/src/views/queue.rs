@@ -2,6 +2,7 @@
 
 mod detail;
 mod list;
+mod subtask;
 
 use crate::app::{DELETE_TASK, Shell};
 use crate::components::{ghost_icon, primary_icon, search_input};
@@ -11,6 +12,7 @@ use detail::{DetailAction, queue_detail};
 use list::{QueueRowAction, empty_queue, queue_filters, queue_list, visible_tasks};
 use otter_core::command::format_command;
 use otter_core::model::Task;
+use std::path::Path;
 
 impl Shell {
     pub fn queue_page(&mut self, ui: &mut Ui<'_>) {
@@ -18,7 +20,7 @@ impl Shell {
         let mut open_new = false;
         let mut refresh = false;
         let narrow = ui.window_size().0 < 1100.0;
-        super::chrome::toolbar(ui, lang, |ui| {
+        self.settings_dirty |= super::chrome::toolbar(ui, &mut self.settings, |ui| {
             queue_filters(ui, lang, &self.engine.tasks, &mut self.queue_filter);
             ui.spacer();
             ui.row()
@@ -47,7 +49,7 @@ impl Shell {
         }
 
         if self.engine.tasks.is_empty() {
-            super::chrome::content_pane(ui, |ui| empty_queue(self, ui, lang));
+            empty_queue(self, ui, lang);
             return;
         }
 
@@ -62,6 +64,7 @@ impl Shell {
                 selected_task,
                 queue_width,
                 detail_tab,
+                selected_subtask,
                 ..
             } = self;
             let tasks_ref: &[Task] = engine.tasks.as_slice();
@@ -70,53 +73,64 @@ impl Shell {
                 .contains(selected_task)
                 .then_some(*selected_task)
                 .or_else(|| visible.first().copied());
+            if selected_now != Some(*selected_task) {
+                *selected_subtask = None;
+                *detail_tab = 0;
+            }
             let mut selected_next = selected_now;
             let mut width = *queue_width;
-            super::chrome::content_pane(ui, |ui| {
-                ui.row().fill().min_h(0).children(|ui| {
-                    ui.resizable(&mut width)
-                        .min(228.0)
-                        .max(380.0)
-                        .min_rest(425.0)
-                        .first(|ui| {
-                            if let Some((index, row)) = queue_list(
-                                ui,
-                                lang,
-                                tasks_ref,
-                                &visible,
-                                selected_now.unwrap_or(usize::MAX),
-                            ) {
-                                selected_next = Some(index);
-                                row_action = Some((index, row));
-                            }
-                        })
-                        .second(|ui| {
-                            if let Some(index) = selected_now {
-                                let task = &tasks_ref[index];
-                                ui.key(("queue-detail", &task.id), |ui| {
-                                    action = queue_detail(ui, lang, task, detail_tab);
-                                });
-                            } else {
-                                ui.column()
-                                    .fill()
-                                    .items_center()
-                                    .justify_center()
-                                    .p(16)
-                                    .children(|ui| {
-                                        ui.empty(tr(lang, "没有可显示的任务", "No task to show"));
+            ui.row().fill().min_h(0).children(|ui| {
+                ui.resizable(&mut width)
+                    .min(228.0)
+                    .max(380.0)
+                    .min_rest(425.0)
+                    .first(|ui| {
+                        if let Some((index, row)) = queue_list(
+                            ui,
+                            lang,
+                            tasks_ref,
+                            &visible,
+                            selected_now.unwrap_or(usize::MAX),
+                        ) {
+                            selected_next = Some(index);
+                            row_action = Some((index, row));
+                        }
+                    })
+                    .second(|ui| {
+                        if let Some(index) = selected_now {
+                            let task = &tasks_ref[index];
+                            ui.key(("queue-detail", &task.id), |ui| {
+                                if let Some(subtask) = *selected_subtask
+                                    && subtask < task.subtasks.len()
+                                {
+                                    ui.key(("subtask", subtask), |ui| {
+                                        if subtask::subtask_detail(ui, lang, task, subtask) {
+                                            *selected_subtask = None;
+                                            ui.request_repaint();
+                                        }
                                     });
-                            }
-                        });
-                });
+                                } else {
+                                    action =
+                                        queue_detail(ui, lang, task, detail_tab, selected_subtask);
+                                }
+                            });
+                        } else {
+                            ui.column()
+                                .fill()
+                                .items_center()
+                                .justify_center()
+                                .p(16)
+                                .children(|ui| {
+                                    ui.empty(tr(lang, "没有可显示的任务", "No task to show"));
+                                });
+                        }
+                    });
             });
             *queue_width = width;
             if let Some(next) = selected_next {
-                if next != *selected_task {
-                    *detail_tab = if tasks_ref[next].status == otter_core::model::Status::Failed {
-                        2
-                    } else {
-                        0
-                    };
+                if next != *selected_task || (row_action.is_some() && selected_subtask.is_some()) {
+                    *detail_tab = 0;
+                    *selected_subtask = None;
                     ui.request_repaint();
                 }
                 *selected_task = next;
@@ -171,6 +185,11 @@ impl Shell {
                     ui.toast(tr(lang, "已复制命令", "Command copied")).success();
                 }
             }
+            DetailAction::Edit => {
+                if let Some(id) = detail_id.as_deref() {
+                    self.open_edit_task(ui, id);
+                }
+            }
             DetailAction::Rename => {
                 if let Some(task) = detail_id.as_deref().and_then(|id| self.engine.task(id)) {
                     self.rename_text = task.title.clone();
@@ -184,25 +203,35 @@ impl Shell {
             }
             DetailAction::OpenOutput => {
                 if let Some(task) = detail_id.as_deref().and_then(|id| self.engine.task(id)) {
-                    let output = std::path::Path::new(&task.output);
-                    let directory = if output.is_dir() {
-                        Some(output)
-                    } else {
-                        output.parent().filter(|path| path.is_dir())
-                    };
-                    if let Some(directory) = directory {
-                        super::workspace::open_in_file_manager(directory, ui, lang);
-                    } else {
-                        ui.toast(tr(
-                            lang,
-                            "输出目录尚不存在",
-                            "Output folder does not exist yet",
-                        ))
-                        .warning();
-                    }
+                    open_output_location(ui, lang, &task.output);
                 }
             }
             DetailAction::None => {}
         }
+    }
+}
+
+fn open_output_location(ui: &mut Ui<'_>, lang: crate::i18n::Lang, path: &str) {
+    let output = Path::new(path);
+    let directory = if output.is_dir() {
+        Some(output)
+    } else {
+        output.parent().map(|parent| {
+            if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            }
+        })
+    };
+    if let Some(directory) = directory.filter(|path| path.is_dir()) {
+        super::workspace::open_in_file_manager(directory, ui, lang);
+    } else {
+        ui.toast(tr(
+            lang,
+            "输出目录尚不存在",
+            "Output folder does not exist yet",
+        ))
+        .warning();
     }
 }

@@ -6,13 +6,14 @@ use super::Shell;
 
 impl Shell {
     /// 选中指定任务并回到队列页。
-    pub(super) fn select_task(&mut self, id: &str) {
+    pub(crate) fn select_task(&mut self, id: &str) {
         if let Some(index) = self.engine.tasks.iter().position(|task| task.id == id) {
             self.selected_task = index;
         }
         self.queue_filter = 0;
         self.queue_query.clear();
         self.detail_tab = 0;
+        self.selected_subtask = None;
         self.page = Page::Queue;
     }
 

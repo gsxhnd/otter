@@ -152,6 +152,15 @@ fn form_footer(
     mode: SubmitMode,
     icon: IconName,
 ) -> FormAction {
+    let hint = if mode == SubmitMode::Edit {
+        tr(
+            lang,
+            "保存后重新排队，已有文件按覆盖设置处理。",
+            "Saving requeues the task. Existing files follow the overwrite setting.",
+        )
+    } else {
+        hint
+    };
     let (submit_label, icon) = match mode {
         SubmitMode::Edit => (tr(lang, "保存修改", "Save changes"), IconName::Check),
         SubmitMode::Start => (tr(lang, "加入并开始", "Add & Start"), icon),

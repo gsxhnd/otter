@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use otter_core::media::format_elapsed;
-use otter_core::model::{LogLevel, Status};
+use otter_core::model::{Attempt, LogLevel, Status, Task};
 use otter_core::queue::{self, QueueEvent, QueueJob, RunHandle};
 
 use super::Engine;
@@ -10,6 +10,8 @@ pub(super) struct ActiveRun {
     pub(super) handle: RunHandle,
     started_at: Instant,
     first_item: usize,
+    next_item: usize,
+    attempt_started: Option<Instant>,
 }
 
 impl Engine {
@@ -54,9 +56,12 @@ impl Engine {
                 index,
                 total,
             } => {
-                let Some(item) = self.task_item_index(&task_id, index) else {
+                let Some(run) = self.runs.get_mut(&task_id) else {
                     return;
                 };
+                let item = run.first_item + index;
+                run.next_item = item;
+                run.attempt_started = Some(Instant::now());
                 if let Some(task) = self.task_mut(&task_id) {
                     if let Some(sub) = task.subtasks.get_mut(item) {
                         sub.status = Status::Running;
@@ -65,6 +70,7 @@ impl Engine {
                     if let Some(argv) = task.commands.get(item) {
                         task.command = argv.clone();
                     }
+                    begin_attempt(task, item);
                     task.push_log(
                         LogLevel::Info,
                         format!("开始执行子任务 {}/{}", index + 1, total),
@@ -95,17 +101,30 @@ impl Engine {
                 }
             }
             QueueEvent::CommandFinished { task_id, index, .. } => {
-                if let Some(item) = self.task_item_index(&task_id, index)
-                    && let Some(task) = self.task_mut(&task_id)
-                    && let Some(sub) = task.subtasks.get_mut(item)
-                {
-                    sub.status = Status::Done;
-                    sub.progress = 1.0;
+                let Some(run) = self.runs.get_mut(&task_id) else {
+                    return;
+                };
+                let item = run.first_item + index;
+                let started = run.attempt_started.take();
+                run.next_item = item + 1;
+                if let Some(task) = self.task_mut(&task_id) {
+                    if let Some(sub) = task.subtasks.get_mut(item) {
+                        sub.status = Status::Done;
+                        sub.progress = 1.0;
+                    }
+                    if let Some(attempt) = running_attempt(task, item) {
+                        finish_attempt(attempt, Status::Done, started);
+                    }
                 }
                 self.persist(&task_id);
             }
             QueueEvent::Log { task_id, line } => {
+                let item = self.runs.get(&task_id).map(|run| run.next_item);
                 if let Some(task) = self.task_mut(&task_id) {
+                    // Worker 在发送 CommandFinished 前等待 stderr 读完，日志属于当前子任务。
+                    if let Some(attempt) = item.and_then(|item| running_attempt(task, item)) {
+                        attempt.push_log(LogLevel::Info, &line);
+                    }
                     task.push_log(LogLevel::Info, line);
                 }
             }
@@ -121,10 +140,25 @@ impl Engine {
                 self.status = format!("任务 {task_id} 已完成");
             }
             QueueEvent::Failed { task_id, message } => {
-                if self.runs.remove(&task_id).is_none() {
+                let Some(run) = self.runs.remove(&task_id) else {
                     return;
-                }
+                };
                 if let Some(task) = self.task_mut(&task_id) {
+                    let item = run.next_item;
+                    if let Some(sub) = task.subtasks.get_mut(item) {
+                        sub.status = Status::Failed;
+                        if let Some(argv) = task.commands.get(item) {
+                            task.command = argv.clone();
+                        }
+                        // 输出检查可能在 CommandStarted 之前失败，也要记到对应子任务。
+                        if run.attempt_started.is_none() {
+                            begin_attempt(task, item);
+                        }
+                        if let Some(attempt) = running_attempt(task, item) {
+                            attempt.push_log(LogLevel::Error, &message);
+                            finish_attempt(attempt, Status::Failed, run.attempt_started);
+                        }
+                    }
                     task.fail(message.clone());
                     task.speed = "—".into();
                 }
@@ -132,10 +166,13 @@ impl Engine {
                 self.status = format!("任务 {task_id} 失败: {message}");
             }
             QueueEvent::Cancelled { task_id } => {
-                if self.runs.remove(&task_id).is_none() {
+                let Some(run) = self.runs.remove(&task_id) else {
                     return;
-                }
+                };
                 if let Some(task) = self.task_mut(&task_id) {
+                    if let Some(attempt) = running_attempt(task, run.next_item) {
+                        finish_attempt(attempt, Status::Cancelled, run.attempt_started);
+                    }
                     if matches!(task.status, Status::Running | Status::Queued) {
                         task.status = Status::Paused;
                     }
@@ -238,6 +275,8 @@ impl Engine {
                 handle,
                 started_at: Instant::now(),
                 first_item: resume_from,
+                next_item: resume_from,
+                attempt_started: None,
             },
         );
         self.status = format!("任务 {task_id} 已启动");
@@ -262,4 +301,30 @@ impl Engine {
         self.drain();
         let _ = self.store.close();
     }
+}
+
+fn begin_attempt(task: &mut Task, item: usize) {
+    if item < task.subtasks.len() {
+        if task.attempts.len() <= item {
+            task.attempts.resize_with(item + 1, Vec::new);
+        }
+        task.attempts[item].push(Attempt {
+            status: Status::Running,
+            duration: String::new(),
+            logs: Vec::new(),
+        });
+    }
+}
+
+fn running_attempt(task: &mut Task, item: usize) -> Option<&mut Attempt> {
+    task.attempts
+        .get_mut(item)?
+        .last_mut()
+        .filter(|attempt| attempt.status == Status::Running)
+}
+
+fn finish_attempt(attempt: &mut Attempt, status: Status, started: Option<Instant>) {
+    attempt.status = status;
+    attempt.duration =
+        started.map_or_else(|| "—".into(), |started| format_elapsed(started.elapsed()));
 }

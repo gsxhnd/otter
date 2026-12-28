@@ -141,6 +141,55 @@ fn resumes_at_the_second_command_and_leaves_the_completed_subtask_untouched() {
 }
 
 #[test]
+fn subtask_attempts_keep_separate_logs_when_a_later_output_already_exists() {
+    let (mut engine, dir) = test_engine("subtask-attempts");
+    let outputs = [dir.join("first.mkv"), dir.join("second.mkv")];
+    fs::write(&outputs[1], b"existing").unwrap();
+    let jobs = outputs.iter().map(|output| lavfi_job(output)).collect();
+    let plan = TaskPlan::new(jobs, Vec::new()).unwrap();
+    engine.tasks = vec![plan.into_task(Task::new("attempts", "批次", "队列"), "—")];
+
+    engine.start("attempts").unwrap();
+    pump(&mut engine, "attempts");
+
+    let task = engine.task("attempts").unwrap();
+    assert_eq!(task.subtasks[0].status, Status::Done);
+    assert_eq!(task.subtasks[1].status, Status::Failed);
+    let [first, second] = task.attempts.as_slice() else {
+        panic!("两条子任务应有独立的执行记录");
+    };
+    assert_eq!(first[0].status, Status::Done);
+    assert!(
+        first[0]
+            .logs
+            .iter()
+            .any(|line| line.text.contains("Output #0"))
+    );
+    assert_eq!(second[0].status, Status::Failed);
+    assert_eq!(second[0].logs.len(), 1);
+    assert!(second[0].logs[0].text.contains("second.mkv"));
+
+    fs::remove_file(&outputs[1]).unwrap();
+    engine.start("attempts").unwrap();
+    pump(&mut engine, "attempts");
+    engine.reload();
+
+    let task = engine.task("attempts").unwrap();
+    assert_eq!(task.attempts[0].len(), 1);
+    let statuses: Vec<_> = task.attempts[1]
+        .iter()
+        .map(|attempt| attempt.status)
+        .collect();
+    assert_eq!(statuses, [Status::Failed, Status::Done]);
+    assert!(
+        task.attempts[1][1]
+            .logs
+            .iter()
+            .any(|line| line.text.contains("Output #0"))
+    );
+}
+
+#[test]
 fn workspace_loads_only_root_until_directory_expands() {
     let (mut engine, dir) = test_engine("lazy-workspace");
     let clips = dir.join("clips");
@@ -306,7 +355,7 @@ fn rerun_and_update_refuse_while_the_task_is_running() {
 }
 
 #[test]
-fn update_task_keeps_the_id_and_resets_progress() {
+fn update_failed_task_keeps_the_id_and_resets_progress() {
     let (mut engine, dir) = test_engine("update-task");
     fs::write(dir.join("a.mkv"), b"video").unwrap();
     let output = dir.join("result");
@@ -321,10 +370,10 @@ fn update_task_keeps_the_id_and_resets_progress() {
     assert_eq!(snapshot["gui"]["queue_name"], "原任务");
     {
         let task = engine.task_mut(&id).unwrap();
-        task.status = Status::Done;
+        task.status = Status::Failed;
         for sub in &mut task.subtasks {
-            sub.status = Status::Done;
-            sub.progress = 1.0;
+            sub.status = Status::Failed;
+            sub.progress = 0.4;
         }
     }
 

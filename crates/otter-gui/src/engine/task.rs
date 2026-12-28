@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use otter_core::command::{BatchTarget, PlannedJob, build_extract_command};
-use otter_core::model::{ExtractOption, LogLevel, Preset, SubtitleGroup, Task, VideoBatchOption};
+use otter_core::model::{
+    ExtractOption, LogLevel, Preset, Status, SubtitleGroup, Task, VideoBatchOption,
+};
 use otter_core::plan::subtitle::SubtitlePattern;
 use otter_core::plan::{TaskPlan, VideoBatch};
 
@@ -39,7 +41,7 @@ impl Engine {
                 .iter()
                 .position(|task| task.id == id)
                 .ok_or_else(|| "任务不存在".to_string())?;
-            if self.is_running(id) {
+            if self.is_running(id) || self.tasks[index].status == Status::Running {
                 return Err("任务正在执行，无法修改".into());
             }
             (id.to_owned(), Some(index))

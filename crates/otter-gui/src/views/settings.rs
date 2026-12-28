@@ -35,7 +35,14 @@ impl SettingsSection {
 impl Shell {
     pub(crate) fn settings_sidebar(&mut self, ui: &mut Ui<'_>) {
         let lang = self.settings.lang;
-        ui.column().w_fill().gap(3).children(|ui| {
+        let collapsed = self.settings.sidebar_collapsed;
+        let items = ui.column().w_fill().gap(3);
+        let items = if collapsed {
+            items.items_center()
+        } else {
+            items
+        };
+        items.children(|ui| {
             for (section, icon) in [
                 (SettingsSection::Appearance, IconName::Palette),
                 (SettingsSection::Language, IconName::Globe),
@@ -50,6 +57,7 @@ impl Shell {
                     section.label(lang),
                     icon,
                     None,
+                    collapsed,
                 );
             }
         });
@@ -58,7 +66,7 @@ impl Shell {
     pub(crate) fn settings_page(&mut self, ui: &mut Ui<'_>) {
         let lang = self.settings.lang;
         let section = self.settings_section;
-        super::chrome::toolbar(ui, lang, |ui| {
+        self.settings_dirty |= super::chrome::toolbar(ui, &mut self.settings, |ui| {
             if ui
                 .button(tr(lang, "返回工作台", "Back to workbench"))
                 .icon(IconName::ArrowLeft)
@@ -71,34 +79,29 @@ impl Shell {
             }
             ui.spacer();
         });
-        let mut changed = false;
-        super::chrome::content_pane(ui, |ui| {
-            changed = ui.key(section, |ui| {
-                ui.scroll()
-                    .fill()
-                    .px(24)
-                    .py(20)
-                    .scrollbar(Scrollbar::Auto)
-                    .children(|ui| {
-                        ui.column().w_fill().max_w(900).gap(12).children(|ui| {
-                            if section != SettingsSection::Appearance {
-                                ui.text(section.label(lang)).text_size(16.0).font_semibold();
+        let changed = ui.key(section, |ui| {
+            ui.scroll()
+                .fill()
+                .px(24)
+                .py(20)
+                .scrollbar(Scrollbar::Auto)
+                .children(|ui| {
+                    ui.column().w_fill().max_w(900).gap(12).children(|ui| {
+                        if section != SettingsSection::Appearance {
+                            ui.text(section.label(lang)).text_size(16.0).font_semibold();
+                        }
+                        ui.column().w_fill().children(|ui| match section {
+                            SettingsSection::Appearance => appearance(ui, &mut self.settings, lang),
+                            SettingsSection::Language => language(ui, &mut self.settings, lang),
+                            SettingsSection::Workflow => workflow(ui, &mut self.settings, lang),
+                            SettingsSection::Shortcuts => {
+                                shortcut_list(ui, lang);
+                                false
                             }
-                            ui.column().w_fill().children(|ui| match section {
-                                SettingsSection::Appearance => {
-                                    appearance(ui, &mut self.settings, lang)
-                                }
-                                SettingsSection::Language => language(ui, &mut self.settings, lang),
-                                SettingsSection::Workflow => workflow(ui, &mut self.settings, lang),
-                                SettingsSection::Shortcuts => {
-                                    shortcut_list(ui, lang);
-                                    false
-                                }
-                                SettingsSection::About => about(ui, &mut self.settings, lang),
-                            })
+                            SettingsSection::About => about(ui, &mut self.settings, lang),
                         })
                     })
-            });
+                })
         });
         if changed {
             self.settings_dirty = true;

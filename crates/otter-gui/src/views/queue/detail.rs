@@ -1,16 +1,18 @@
 use crate::components::{divider, ghost_icon, segmented_progress};
 use crate::i18n::{Lang, tr};
 use crate::model::{LogLevelExt, StatusExt};
-use crate::settings::selected_fill;
 use crate::tf;
-use cpui::{Align, IconName, Ui};
+use cpui::{IconName, Ui};
 use otter_core::command::format_command;
-use otter_core::model::{LogLevel, Status, Task};
+use otter_core::model::{LogLevel, LogLine, Status, Task};
+
+use super::subtask;
 use std::path::Path;
 
 pub enum DetailAction {
     None,
     Primary,
+    Edit,
     Rename,
     CopyCmd,
     Delete,
@@ -22,6 +24,7 @@ pub(super) fn queue_detail(
     lang: Lang,
     task: &Task,
     tab: &mut usize,
+    selected_subtask: &mut Option<usize>,
 ) -> DetailAction {
     let t = ui.theme();
     let mut action = DetailAction::None;
@@ -51,6 +54,17 @@ pub(super) fn queue_detail(
                         .tooltip(&task.title);
                     let status = task.status.label_for(lang);
                     ui.text(status).text_sm().text_color(task.status.color(&t));
+                    let edit_visible = matches!(task.status, Status::Queued | Status::Failed);
+                    if edit_visible
+                        && ui
+                            .button(tr(lang, "修改任务", "Edit task"))
+                            .icon(IconName::Edit)
+                            .outline()
+                            .small()
+                            .clicked()
+                    {
+                        action = DetailAction::Edit;
+                    }
                     let more = tr(lang, "任务操作", "Task actions");
                     let trigger = ui
                         .button(more)
@@ -61,6 +75,15 @@ pub(super) fn queue_detail(
                         .tooltip(more)
                         .response();
                     if let Some(item) = ui.dropdown_menu(&trigger).children(|ui| {
+                        if !edit_visible
+                            && task.status != Status::Running
+                            && ui
+                                .menu_item(tr(lang, "修改任务", "Edit task"))
+                                .icon(IconName::Settings)
+                                .clicked()
+                        {
+                            return DetailAction::Edit;
+                        }
                         if ui
                             .menu_item(tr(lang, "重命名任务", "Rename task"))
                             .icon(IconName::Edit)
@@ -105,7 +128,7 @@ pub(super) fn queue_detail(
                         .and_then(|name| name.to_str())
                         .unwrap_or(&task.output);
                     ui.row().w_fill().gap(4).items_center().children(|ui| {
-                        ui.text(tf!(lang, "输出：{label}", "Output: {label}"))
+                        ui.text(tf!(lang, "批次输出：{label}", "Batch output: {label}"))
                             .text_sm()
                             .muted()
                             .truncate()
@@ -203,156 +226,41 @@ pub(super) fn queue_detail(
             });
         divider(ui);
         ui.key(*tab, |ui| match *tab {
-            0 => subtasks_panel(ui, lang, task),
-            1 => command_panel(ui, lang, task, &mut action),
-            _ => logs_panel(ui, lang, task),
+            0 => {
+                if let Some(index) = subtask::subtasks_panel(ui, lang, task) {
+                    *selected_subtask = Some(index);
+                    ui.request_repaint();
+                }
+            }
+            1 => {
+                let title = task
+                    .current()
+                    .map_or(tr(lang, "当前命令", "Current command"), |sub| &sub.name);
+                command_panel(ui, lang, title, &task.command);
+            }
+            _ => logs_panel(ui, lang, &task.logs),
         });
     });
     action
 }
 
-fn subtasks_panel(ui: &mut Ui<'_>, lang: Lang, task: &Task) {
-    let t = ui.theme();
-    let row_height = 34.0_f32.max(t.control_height_sm + 4.0);
-    let narrow = ui.window_size().0 < 1100.0;
-    let status_width = t.font_size * 6.8;
-    let time_width = t.font_size * 5.4;
-    let progress_width = (t.font_size * 4.7).max(55.0);
-    ui.row()
-        .w_fill()
-        .h(row_height)
-        .min_h(row_height)
-        .px(16)
-        .gap(8)
-        .items_center()
-        .bg(t.surface)
-        .children(|ui| {
-            if !narrow {
-                ui.text("#").text_sm().muted().w(28);
-            }
-            ui.text(tr(lang, "文件", "File"))
-                .text_sm()
-                .muted()
-                .w_fill()
-                .truncate();
-            ui.text(tr(lang, "状态", "Status"))
-                .text_sm()
-                .muted()
-                .w(status_width);
-            ui.text(tr(lang, "进度", "Progress"))
-                .text_sm()
-                .muted()
-                .w(progress_width)
-                .text_align(Align::End)
-                .truncate();
-            ui.text(tr(lang, "已处理", "Processed"))
-                .text_sm()
-                .muted()
-                .w(time_width)
-                .text_align(Align::End);
-        });
-    divider(ui);
-    if task.subtasks.is_empty() {
-        ui.column()
-            .fill()
-            .p(16)
-            .items_center()
-            .justify_center()
-            .children(|ui| {
-                ui.empty(tr(lang, "没有子任务", "No subtasks"));
-            });
-        return;
-    }
-    ui.list(task.subtasks.len())
-        .estimated_row_height(row_height)
-        .fill()
-        .show(|ui, index| {
-            let sub = &task.subtasks[index];
-            let running = sub.status == Status::Running;
-            let color = sub.status.color(&t);
-            ui.column().w_fill().children(|ui| {
-                ui.row()
-                    .w_fill()
-                    .h(row_height - 1.0)
-                    .px(16)
-                    .gap(8)
-                    .items_center()
-                    .bg(if running {
-                        selected_fill(&t)
-                    } else {
-                        t.background
-                    })
-                    .children(|ui| {
-                        if !narrow {
-                            ui.text(format!("{:02}", index + 1))
-                                .text_sm()
-                                .muted()
-                                .w(28)
-                                .tabular_nums(true);
-                        }
-                        ui.text(&sub.name)
-                            .text_sm()
-                            .w_fill()
-                            .truncate()
-                            .tooltip(&sub.name);
-                        ui.row()
-                            .w(status_width)
-                            .min_w(status_width)
-                            .gap(5)
-                            .items_center()
-                            .children(|ui| {
-                                ui.icon(sub.status.icon()).size(13).text_color(color);
-                                ui.text(sub.status.label_for(lang))
-                                    .text_sm()
-                                    .text_color(color)
-                                    .truncate();
-                            });
-                        let percent = if sub.status == Status::Queued {
-                            "—".into()
-                        } else {
-                            format!("{:.0}%", sub.fraction() * 100.0)
-                        };
-                        ui.text(percent)
-                            .text_sm()
-                            .text_color(if running { color } else { t.muted_foreground })
-                            .w(progress_width)
-                            .text_align(Align::End)
-                            .tabular_nums(true);
-                        ui.text(&sub.duration)
-                            .text_sm()
-                            .muted()
-                            .w(time_width)
-                            .text_align(Align::End)
-                            .tabular_nums(true)
-                            .truncate();
-                    });
-                divider(ui);
-            });
-        });
-}
-
-fn command_panel(ui: &mut Ui<'_>, lang: Lang, task: &Task, action: &mut DetailAction) {
-    let command = format_command(&task.command);
+pub(super) fn command_panel(ui: &mut Ui<'_>, lang: Lang, title: &str, argv: &[String]) {
+    let command = format_command(argv);
     ui.scroll().fill().children(|ui| {
         ui.column().w_fill().p(16).gap(10).children(|ui| {
             if command.is_empty() {
-                ui.empty(tr(lang, "这个任务没有命令", "This task has no command"));
+                ui.empty(tr(lang, "没有命令", "No command"));
                 return;
             }
             ui.row().w_fill().gap(8).items_center().children(|ui| {
-                let title = task
-                    .current()
-                    .map_or(tr(lang, "当前命令", "Current command"), |sub| {
-                        sub.name.as_str()
-                    });
                 ui.text(title)
-                    .text_sm()
                     .font_medium()
                     .w_fill()
                     .truncate()
                     .tooltip(title);
                 if ghost_icon(ui, IconName::Copy, tr(lang, "复制命令", "Copy command")) {
-                    *action = DetailAction::CopyCmd;
+                    ui.copy_text(&command);
+                    ui.toast(tr(lang, "已复制命令", "Command copied")).success();
                 }
             });
             let t = ui.theme();
@@ -365,7 +273,7 @@ fn command_panel(ui: &mut Ui<'_>, lang: Lang, task: &Task, action: &mut DetailAc
                     ui.text(&command)
                         .mono()
                         .text_sm()
-                        .line_height(20.0)
+                        .line_height(t.font_size_sm + 7.0)
                         .w_fill()
                         .selectable();
                 });
@@ -373,9 +281,9 @@ fn command_panel(ui: &mut Ui<'_>, lang: Lang, task: &Task, action: &mut DetailAc
     });
 }
 
-fn logs_panel(ui: &mut Ui<'_>, lang: Lang, task: &Task) {
+pub(super) fn logs_panel(ui: &mut Ui<'_>, lang: Lang, logs: &[LogLine]) {
     let t = ui.theme();
-    if task.logs.is_empty() {
+    if logs.is_empty() {
         ui.column()
             .fill()
             .p(16)
@@ -386,11 +294,11 @@ fn logs_panel(ui: &mut Ui<'_>, lang: Lang, task: &Task) {
             });
         return;
     }
-    ui.list(task.logs.len())
+    ui.list(logs.len())
         .estimated_row_height(31)
         .fill()
         .show(|ui, index| {
-            let line = &task.logs[index];
+            let line = &logs[index];
             ui.row()
                 .w_fill()
                 .gap(10)
@@ -402,20 +310,20 @@ fn logs_panel(ui: &mut Ui<'_>, lang: Lang, task: &Task) {
                         .mono()
                         .text_sm()
                         .muted()
-                        .w(60)
-                        .line_height(20.0);
+                        .w(t.font_size_sm * 5.4)
+                        .line_height(t.font_size_sm + 7.0);
                     ui.text(line.level.tag())
                         .mono()
                         .text_sm()
                         .font_medium()
                         .text_color(line.level.color(&t))
-                        .w(40)
-                        .line_height(20.0);
+                        .w(t.font_size_sm * 3.6)
+                        .line_height(t.font_size_sm + 7.0);
                     ui.text(&line.text)
                         .mono()
                         .text_sm()
                         .w_fill()
-                        .line_height(20.0)
+                        .line_height(t.font_size_sm + 7.0)
                         .selectable();
                 });
         });

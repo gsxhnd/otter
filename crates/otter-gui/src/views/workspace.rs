@@ -99,17 +99,14 @@ impl Shell {
         };
         let (width, _) = ui.window_size();
         let mut path_action = PathBarAction::None;
-        let mut refresh = false;
         let mut extract = false;
         let mut create = false;
         let can_extract = self
             .ws_cursor
             .and_then(|index| self.files.get(index))
             .is_some_and(|file| !file.product);
-        super::chrome::toolbar(ui, lang, |ui| {
-            ui.row().w_fill().min_w(140).children(|ui| {
-                path_action = path_bar(ui, lang, workspace, &mut self.ws_dir_input);
-            });
+        self.settings_dirty |= super::chrome::toolbar(ui, &mut self.settings, |ui| {
+            path_action = path_bar(ui, lang, workspace, &mut self.ws_dir_input);
             ui.row()
                 .w(if width < 1100.0 { 145.0 } else { 176.0 })
                 .children(|ui| {
@@ -119,11 +116,6 @@ impl Shell {
                         tr(lang, "筛选文件…", "Filter files…"),
                     );
                 });
-            refresh = ghost_icon(
-                ui,
-                IconName::Refresh,
-                tr(lang, "重新扫描目录", "Rescan folder"),
-            );
             let (icon, label) = if self.ws_show_info {
                 (
                     IconName::PanelRight,
@@ -152,6 +144,12 @@ impl Shell {
         });
         match path_action {
             PathBarAction::None => {}
+            PathBarAction::Refresh => {
+                self.engine.rescan_workspace();
+                self.ws_expanded.clear();
+                self.sync_files();
+                ui.request_repaint();
+            }
             PathBarAction::Jump(path) => {
                 self.apply_workspace_path(ui, path);
             }
@@ -171,12 +169,6 @@ impl Shell {
                 ui.toast(tr(lang, "已复制工作区路径", "Workspace path copied"))
                     .success();
             }
-        }
-        if refresh {
-            self.engine.rescan_workspace();
-            self.ws_expanded.clear();
-            self.sync_files();
-            ui.request_repaint();
         }
 
         let mut events = files::FileEvents::default();
@@ -209,37 +201,35 @@ impl Shell {
                 self.settings.compact,
             )
         };
-        super::chrome::content_pane(ui, |ui| {
-            if show_info {
-                let before = info_width;
-                ui.row().fill().min_h(0).children(|ui| {
-                    let cursor = std::cell::Cell::new(self.ws_cursor);
-                    ui.resizable(&mut info_width)
-                        .size_second()
-                        .min(248.0)
-                        .max(maximum)
-                        .min_rest(360.0)
-                        .first(|ui| {
-                            events = render_list(ui, &mut self.ws_expanded);
-                            cursor.set(events.cursor);
-                        })
-                        .second(|ui| {
-                            info_panel(
-                                ui,
-                                lang,
-                                cursor.get().and_then(|index| self.files.get(index)),
-                                &self.engine,
-                            )
-                        });
-                });
-                if (before - info_width).abs() > f32::EPSILON {
-                    self.ws_info_width = Some(info_width);
-                }
-            } else {
-                events = render_list(ui, &mut self.ws_expanded);
+        if show_info {
+            let before = info_width;
+            ui.row().fill().min_h(0).children(|ui| {
+                let cursor = std::cell::Cell::new(self.ws_cursor);
+                ui.resizable(&mut info_width)
+                    .size_second()
+                    .min(248.0)
+                    .max(maximum)
+                    .min_rest(360.0)
+                    .first(|ui| {
+                        events = render_list(ui, &mut self.ws_expanded);
+                        cursor.set(events.cursor);
+                    })
+                    .second(|ui| {
+                        info_panel(
+                            ui,
+                            lang,
+                            cursor.get().and_then(|index| self.files.get(index)),
+                            &self.engine,
+                        )
+                    });
+            });
+            if (before - info_width).abs() > f32::EPSILON {
+                self.ws_info_width = Some(info_width);
             }
-            workspace_footer(ui, lang, events.file_count, &self.files);
-        });
+        } else {
+            events = render_list(ui, &mut self.ws_expanded);
+        }
+        workspace_footer(ui, lang, events.file_count, &self.files);
         self.ws_anchor = events.anchor;
         if events.tree_changed || self.ws_cursor != events.cursor || !events.toggles.is_empty() {
             self.ws_cursor = events.cursor;

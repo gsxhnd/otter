@@ -59,6 +59,8 @@ pub struct Settings {
     /// 自定义卡片/表面色，覆盖预设表面。
     pub custom_surface: Option<u32>,
     pub font_size: u32,
+    pub preset_font_size: u32,
+    pub sidebar_collapsed: bool,
     pub radius: u32,
     /// 全局间距基准（逻辑像素），4–14。
     pub spacing: u32,
@@ -85,6 +87,8 @@ impl Default for Settings {
             custom_background: None,
             custom_surface: None,
             font_size: default_font_size(),
+            preset_font_size: 15,
+            sidebar_collapsed: false,
             radius: 6,
             spacing: 8,
             compact: false,
@@ -155,6 +159,13 @@ fn parse_config(text: &str, settings: &mut Settings) {
                     .unwrap_or(settings.font_size)
                     .clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
             }
+            "preset_font_size" => {
+                settings.preset_font_size = value
+                    .parse::<u32>()
+                    .unwrap_or(settings.preset_font_size)
+                    .clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+            }
+            "sidebar_collapsed" => settings.sidebar_collapsed = value == "1" || value == "true",
             "radius" => {
                 settings.radius = value.parse::<u32>().unwrap_or(settings.radius).clamp(4, 16);
             }
@@ -189,7 +200,7 @@ fn serialize_config(settings: &Settings) -> String {
     let hex = |value: Option<u32>| value.map(|v| format!("{v:06x}")).unwrap_or_default();
     let preset = themes::preset(settings.theme_preset).id;
     format!(
-        "lang={}\ntheme={}\npreset={}\ncustom_accent={}\ncustom_background={}\ncustom_surface={}\nfont_size={}\nradius={}\nspacing={}\ncompact={}\nanimations={}\nmotion_scroll={}\nmotion_popup={}\nmotion_feedback={}\nmotion_reorder={}\nwindow_size={}\nauto_start={}\nshow_products={}\n",
+        "lang={}\ntheme={}\npreset={}\ncustom_accent={}\ncustom_background={}\ncustom_surface={}\nfont_size={}\npreset_font_size={}\nsidebar_collapsed={}\nradius={}\nspacing={}\ncompact={}\nanimations={}\nmotion_scroll={}\nmotion_popup={}\nmotion_feedback={}\nmotion_reorder={}\nwindow_size={}\nauto_start={}\nshow_products={}\n",
         settings.lang.code(),
         settings.theme_mode.code(),
         preset,
@@ -197,6 +208,8 @@ fn serialize_config(settings: &Settings) -> String {
         hex(settings.custom_background),
         hex(settings.custom_surface),
         settings.font_size,
+        settings.preset_font_size,
+        settings.sidebar_collapsed as u8,
         settings.radius,
         settings.spacing,
         settings.compact as u8,
@@ -330,6 +343,8 @@ mod tests {
             custom_background: Some(0x101014),
             custom_surface: Some(0x1c1c22),
             font_size: 18,
+            preset_font_size: 20,
+            sidebar_collapsed: true,
             radius: 12,
             spacing: 11,
             animations: false,
@@ -350,6 +365,8 @@ mod tests {
         assert_eq!(loaded.custom_background, Some(0x101014));
         assert_eq!(loaded.custom_surface, Some(0x1c1c22));
         assert_eq!(loaded.font_size, 18);
+        assert_eq!(loaded.preset_font_size, 20);
+        assert!(loaded.sidebar_collapsed);
         assert_eq!(loaded.radius, 12);
         assert_eq!(loaded.spacing, 11);
         assert!(!loaded.animations);

@@ -247,10 +247,20 @@ fn font_size_control(ui: &mut Ui<'_>, size: &mut u32, lang: Lang) -> bool {
     let label = tr(lang, "界面字号", "Interface font size");
     let description = crate::tf!(
         lang,
-        "调整全局文字与控件高度（{MIN_FONT_SIZE}–{MAX_FONT_SIZE} px）。",
-        "Scale text and control heights across the interface ({MIN_FONT_SIZE}–{MAX_FONT_SIZE} px)."
+        "调整界面文字与控件高度（{MIN_FONT_SIZE}–{MAX_FONT_SIZE} px）；转码预设页单独设置。",
+        "Scale text and controls ({MIN_FONT_SIZE}–{MAX_FONT_SIZE} px). The presets page has its own setting."
     );
-    setting_row(ui, label, &description, |ui| {
+    font_size_row(ui, size, lang, label, &description)
+}
+
+fn font_size_row(
+    ui: &mut Ui<'_>,
+    size: &mut u32,
+    lang: Lang,
+    label: &str,
+    description: &str,
+) -> bool {
+    setting_row(ui, label, description, |ui| {
         ui.row().w(160).gap(6).items_center().children(|ui| {
             let before = *size;
             let minus = font_size_button(
@@ -298,6 +308,19 @@ fn font_size_control(ui: &mut Ui<'_>, size: &mut u32, lang: Lang) -> bool {
 
 fn layout_settings(ui: &mut Ui<'_>, settings: &mut Settings, lang: Lang) -> bool {
     let font_changed = font_size_control(ui, &mut settings.font_size, lang);
+    let preset_font_changed = ui.key("preset-font-size", |ui| {
+        font_size_row(
+            ui,
+            &mut settings.preset_font_size,
+            lang,
+            tr(lang, "转码预设字号", "Preset font size"),
+            tr(
+                lang,
+                "单独调整预设列表、编辑表单和 FFmpeg 参数的字号。",
+                "Scale the preset list, editor and FFmpeg arguments separately.",
+            ),
+        )
+    });
 
     let radius_changed = pixel_slider(
         ui,
@@ -335,7 +358,7 @@ fn layout_settings(ui: &mut Ui<'_>, settings: &mut Settings, lang: Lang) -> bool
             "Use smaller controls to fit more on screen.",
         ),
     );
-    font_changed || radius_changed || spacing_changed || compact_changed
+    font_changed || preset_font_changed || radius_changed || spacing_changed || compact_changed
 }
 
 fn motion_settings(ui: &mut Ui<'_>, settings: &mut Settings, lang: Lang) -> bool {

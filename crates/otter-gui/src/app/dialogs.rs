@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use cpui::Ui;
+use otter_core::model::Status;
 
 use crate::i18n::tr;
 use crate::model::{ExtractDraft, FormSnapshot, TaskDraft};
@@ -71,7 +72,10 @@ impl Shell {
     /// 用任务保存的表单快照重新打开表单；正在执行或没有快照时给出提示。
     pub fn open_edit_task(&mut self, ui: &mut Ui<'_>, task_id: &str) {
         let lang = self.settings.lang;
-        if self.engine.is_running(task_id) {
+        let task = self.engine.task(task_id);
+        if self.engine.is_running(task_id)
+            || task.is_some_and(|task| task.status == Status::Running)
+        {
             ui.toast(tr(
                 lang,
                 "执行中的任务不能修改",
@@ -80,9 +84,7 @@ impl Shell {
             .warning();
             return;
         }
-        let Some(snapshot) = self
-            .engine
-            .task(task_id)
+        let Some(snapshot) = task
             .and_then(|task| task.task_form.as_ref())
             .and_then(FormSnapshot::from_task_form)
         else {
@@ -298,6 +300,7 @@ impl Shell {
             self.delete_target = None;
             match self.engine.delete(&id) {
                 Ok(()) => {
+                    self.selected_subtask = None;
                     if self.selected_task >= self.engine.tasks.len() {
                         self.selected_task = self.engine.tasks.len().saturating_sub(1);
                     }

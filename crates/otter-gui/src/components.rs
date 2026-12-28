@@ -17,7 +17,21 @@ pub fn nav_item<T: Copy + PartialEq>(
     label: &str,
     icon: IconName,
     badge: Option<usize>,
+    collapsed: bool,
 ) {
+    if collapsed {
+        let tip = badge.map_or_else(|| label.to_owned(), |count| format!("{label} · {count}"));
+        let button = ui.button(&tip).icon(icon).icon_only().tooltip(&tip);
+        let clicked = if *current == value {
+            button.outline().clicked()
+        } else {
+            button.ghost().clicked()
+        };
+        if clicked {
+            *current = value;
+        }
+        return;
+    }
     let t = ui.theme();
     let item_theme = Theme {
         muted: chrome_color(&t).mix(t.accent, selected_fill(&t).a),

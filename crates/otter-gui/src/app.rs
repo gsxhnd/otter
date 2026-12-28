@@ -36,6 +36,7 @@ pub struct Shell {
     pub queue_query: String,
     pub queue_width: f32,
     pub detail_tab: usize,
+    pub selected_subtask: Option<usize>,
     /// 工作区文件（由 engine.files 与勾选状态合成）。
     pub files: Vec<FileEntry>,
     pub ws_cursor: Option<usize>,
@@ -87,6 +88,7 @@ impl Shell {
             queue_query: String::new(),
             queue_width: 286.0,
             detail_tab: 0,
+            selected_subtask: None,
             files: Vec::new(),
             ws_cursor: None,
             ws_anchor: None,
@@ -188,6 +190,7 @@ impl Shell {
     /// 从数据库重新加载任务、预设与工作区。
     pub fn refresh(&mut self) {
         self.engine.reload();
+        self.selected_subtask = None;
         self.ws_expanded.clear();
         self.sync_files();
         if self.selected_task >= self.engine.tasks.len() {

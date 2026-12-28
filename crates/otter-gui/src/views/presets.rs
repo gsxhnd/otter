@@ -27,6 +27,9 @@ enum PresetAction {
 impl Shell {
     pub fn presets_page(&mut self, ui: &mut Ui<'_>) {
         let lang = self.settings.lang;
+        let theme = ui
+            .theme()
+            .with_font_size(self.settings.preset_font_size as f32);
         let mut action = None;
         let visible = visible_presets(&self.engine.presets, &self.preset_query);
         let selected = visible
@@ -34,48 +37,50 @@ impl Shell {
             .then_some(self.selected_preset)
             .or_else(|| visible.first().copied());
         let current = selected.and_then(|index| self.engine.presets.get(index));
-        super::chrome::toolbar(ui, lang, |ui| {
-            ui.row().w(190).children(|ui| {
-                search_input(
-                    ui,
-                    &mut self.preset_query,
-                    tr(lang, "筛选预设…", "Filter presets…"),
-                );
-            });
-            if ghost_icon(ui, IconName::Plus, tr(lang, "新建预设", "New preset")) {
-                action = Some(PresetAction::New);
-            }
-            ui.spacer();
-            if let Some(preset) = current {
-                if ghost_icon(
-                    ui,
-                    IconName::Copy,
-                    tr(lang, "复制为新预设", "Duplicate preset"),
-                ) {
-                    action = Some(PresetAction::Duplicate);
+        self.settings_dirty |= super::chrome::toolbar(ui, &mut self.settings, |ui| {
+            ui.with_theme(theme, |ui| {
+                ui.row().w(190).children(|ui| {
+                    search_input(
+                        ui,
+                        &mut self.preset_query,
+                        tr(lang, "筛选预设…", "Filter presets…"),
+                    );
+                });
+                if ghost_icon(ui, IconName::Plus, tr(lang, "新建预设", "New preset")) {
+                    action = Some(PresetAction::New);
                 }
-                if preset.builtin {
+                ui.spacer();
+                if let Some(preset) = current {
                     if ghost_icon(
                         ui,
-                        IconName::RotateCcw,
-                        tr(lang, "恢复默认", "Reset to defaults"),
+                        IconName::Copy,
+                        tr(lang, "复制为新预设", "Duplicate preset"),
                     ) {
-                        action = Some(PresetAction::Reset);
+                        action = Some(PresetAction::Duplicate);
                     }
-                } else if ghost_icon(ui, IconName::Trash, tr(lang, "删除预设", "Delete preset"))
-                {
-                    action = Some(PresetAction::Delete);
+                    if preset.builtin {
+                        if ghost_icon(
+                            ui,
+                            IconName::RotateCcw,
+                            tr(lang, "恢复默认", "Reset to defaults"),
+                        ) {
+                            action = Some(PresetAction::Reset);
+                        }
+                    } else if ghost_icon(ui, IconName::Trash, tr(lang, "删除预设", "Delete preset"))
+                    {
+                        action = Some(PresetAction::Delete);
+                    }
+                    if ui
+                        .button(tr(lang, "保存预设", "Save Preset"))
+                        .icon(IconName::Save)
+                        .primary()
+                        .small()
+                        .clicked()
+                    {
+                        action = Some(PresetAction::Save);
+                    }
                 }
-                if ui
-                    .button(tr(lang, "保存预设", "Save Preset"))
-                    .icon(IconName::Save)
-                    .primary()
-                    .small()
-                    .clicked()
-                {
-                    action = Some(PresetAction::Save);
-                }
-            }
+            });
         });
         if let Some(index) = selected {
             self.selected_preset = index;
@@ -124,8 +129,8 @@ impl Shell {
             .then_some(self.selected_preset)
             .or_else(|| visible.first().copied());
         let t = ui.theme();
-        let narrow = ui.window_size().0 < 1100.0;
-        super::chrome::content_pane(ui, |ui| {
+        let narrow = self.content_width(ui) < 850.0;
+        ui.with_theme(theme, |ui| {
             ui.row().fill().min_h(0).children(|ui| {
                 if let Some(index) =
                     preset_list(ui, lang, &self.engine.presets, &visible, selected, narrow)
@@ -171,7 +176,7 @@ fn preset_list(
     let mut clicked = None;
     ui.column()
         .h_fill()
-        .w(if narrow { 228 } else { 264 })
+        .w((if narrow { 228.0_f32 } else { 264.0 }).max(t.font_size * 12.0))
         .bg(t.surface)
         .children(|ui| {
             if visible.is_empty() {
@@ -230,7 +235,6 @@ fn preset_list(
                                 })
                                 .children_with_response(|ui| {
                                     ui.text(&preset.name)
-                                        .text_sm()
                                         .font_semibold()
                                         .w_fill()
                                         .truncate()
@@ -324,7 +328,6 @@ fn preset_editor(ui: &mut Ui<'_>, lang: Lang, preset: &mut Preset) {
                 }
                 ui.text(&summary)
                     .mono()
-                    .text_sm()
                     .w_fill()
                     .line_clamp(3)
                     .tooltip(&summary)
