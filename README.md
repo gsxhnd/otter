@@ -4,22 +4,22 @@
 
 ## 桌面版下载与安装
 
-从 [GitHub Releases](https://github.com/gsxhnd/otter/releases) 选择对应系统和架构的 GUI 包。Intel / AMD 64 位选 `amd64`，Apple 芯片和其他 64 位 ARM 设备选 `arm64`。
+从 [GitHub Releases](https://github.com/gsxhnd/otter/releases) 选择对应系统和架构的 GUI 包。Windows 和 Linux 的 Intel / AMD 64 位设备选 `amd64`，64 位 ARM 设备选 `arm64`；macOS 仅提供 Apple 芯片（`arm64`）版本。
 
 | 系统 | 安装包 | 运行要求 |
 | --- | --- | --- |
 | Windows | `-setup.exe`（NSIS）或 `.zip` 便携包 | 安装 FFmpeg，将包含 `ffmpeg.exe` 和 `ffprobe.exe` 的目录加入 `PATH` |
-| macOS 13+ | `.dmg`，将 Otter 拖入「应用程序」 | 可用 `brew install ffmpeg`，从访达启动也会查找 `/opt/homebrew/bin` 和 `/usr/local/bin` |
+| macOS 13+（Apple 芯片） | `.dmg`，将 Otter 拖入「应用程序」 | 可用 `brew install ffmpeg`，从访达启动也会查找 `/opt/homebrew/bin` 和 `/usr/local/bin` |
 | Linux（glibc 2.35+） | `.deb` 或 `.tar.gz` 便携包 | 使用 `sudo apt install ./包名.deb` 可安装依赖；便携版需自行安装 FFmpeg、桌面运行库和字体 |
 
 安装包不内置 FFmpeg。Linux 需要 X11 或 Wayland 桌面；中文字体可安装 `fonts-noto-cjk`，文件选择对话框需要 `xdg-desktop-portal`、`zenity` 或 `kdialog`。Windows 安装包未签名，macOS 应用只有临时签名、未经 Apple 公证，系统可能警告或阻止启动。
 
 ### 使用 GitHub Actions 打包
 
-[GUI Packages](.github/workflows/gui.yml) 参考 [CPUI 分发指南](https://cpui.io/zh-cn/guides/distribution/)，用 `cargo-packager` 打包。分发版关闭默认 `tui` 功能，只包含 GUI；源码默认构建仍可使用 `--tui`。
+[Release](.github/workflows/gui.yml) 参考 [CPUI 分发指南](https://cpui.io/zh-cn/guides/distribution/)，用 `cargo-packager` 打包。分发版关闭默认 `tui` 功能，只包含 GUI；源码默认构建仍可使用 `--tui`。macOS ARM64 使用 GitHub 托管 `macos-15` runner。
 
-- **试打包**：在 GitHub 的 **Actions → GUI Packages → Run workflow** 选择分支。完成后从 **Artifacts** 下载各平台产物，不创建 Release。
-- **准备发布**：更新根目录 `Cargo.toml` 的 `[workspace.package].version` 和 `Cargo.lock` 中 `otter`、`otter-gui` 的版本，提交后推送同版本的 `vX.Y.Z` 标签。六组构建全部成功后，工作流创建包含安装包和 `SHA256SUMS` 的 Release 草稿。检查安装与启动后手动发布。
+- **试打包**：在 GitHub 的 **Actions → Release → Run workflow** 选择分支。完成后从 **Artifacts** 下载各平台产物，不创建 Release。
+- **准备发布**：更新根目录 `Cargo.toml` 的 `[workspace.package].version` 和 `Cargo.lock` 中 `otter`、`otter-gui` 的版本，提交后推送同版本的 `vX.Y.Z` 标签。五组构建全部成功后，工作流创建包含安装包和 `SHA256SUMS` 的 Release 草稿。检查安装与启动后手动发布。
 
 ## 工作区
 
