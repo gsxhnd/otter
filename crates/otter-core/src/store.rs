@@ -11,7 +11,7 @@ use crate::model::{Preset, Task};
 
 pub const DB_FILE: &str = "otter.db";
 
-/// 默认数据目录：优先 `OTTER_DATA_DIR`，否则用户目录下的 `.config/otter`（多平台统一）。
+/// 默认数据目录：优先 `OTTER_DATA_DIR`，否则用户目录下的 `.config/dev.newma.otter`（多平台统一）。
 /// 数据库、shell 配置等程序产出文件都放这里。
 pub fn default_data_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("OTTER_DATA_DIR") {
@@ -22,8 +22,8 @@ pub fn default_data_dir() -> PathBuf {
 
 fn home_config_dir() -> PathBuf {
     home::home_dir()
-        .map(|home| home.join(".config").join("otter"))
-        .unwrap_or_else(|| PathBuf::from("./.config/otter"))
+        .map(|home| home.join(".config").join("dev.newma.otter"))
+        .unwrap_or_else(|| PathBuf::from("./.config/dev.newma.otter"))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -32,6 +32,12 @@ pub enum StoreError {
     Db(#[from] DbErr),
     #[error("IO 错误: {0}")]
     Io(#[from] std::io::Error),
+    #[error("无法创建数据目录 {}: {source}", path.display())]
+    CreateDir {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("JSON 编解码错误: {0}")]
     Json(#[from] serde_json::Error),
     #[error("无法创建异步运行时: {0}")]
@@ -84,7 +90,10 @@ impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         let path = path.as_ref().to_path_buf();
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            std::fs::create_dir_all(parent).map_err(|source| StoreError::CreateDir {
+                path: parent.to_path_buf(),
+                source,
+            })?;
         }
         let absolute = if path.is_absolute() {
             path.clone()
@@ -516,15 +525,15 @@ mod tests {
     }
 
     #[test]
-    fn default_data_dir_is_dot_config_otter_under_home() {
+    fn default_data_dir_is_dot_config_dev_newma_otter_under_home() {
         let dir = home_config_dir();
         assert!(
-            dir.ends_with(Path::new(".config/otter")),
-            "默认数据目录应为用户目录下的 .config/otter: {}",
+            dir.ends_with(Path::new(".config/dev.newma.otter")),
+            "默认数据目录应为用户目录下的 .config/dev.newma.otter: {}",
             dir.display()
         );
         if let Some(home) = home::home_dir() {
-            assert_eq!(dir, home.join(".config").join("otter"));
+            assert_eq!(dir, home.join(".config").join("dev.newma.otter"));
         }
     }
 

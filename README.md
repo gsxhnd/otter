@@ -66,7 +66,7 @@ GUI 和 TUI 共用 `otter-core` 的命令生成、输出校验、任务快照和
 
 ## 数据存储
 
-数据目录默认是 `~/.config/otter/`，可用 `OTTER_DATA_DIR` 覆盖：
+数据目录默认是 `~/.config/dev.newma.otter/`，可用 `OTTER_DATA_DIR` 覆盖：
 
 - `otter.db`：SQLite，通过 SeaORM 访问；保存任务、任务快照、自定义预设和元数据。
 - `shell.conf`：GUI 设置。

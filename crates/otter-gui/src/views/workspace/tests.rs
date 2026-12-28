@@ -142,7 +142,9 @@ fn path_click_replaces_address_and_parent_button_returns_to_workspace() {
     let mut app = Workspace::new("path");
     let root = app.shell.engine.workspace_dir.clone();
     let child = root.join("2-clips");
-    app.click(810.0, 33.0);
+    // 用快捷键进入编辑，避免点击坐标随字体度量和工具栏宽度变化。
+    app.ctx.input.push_shortcut(Shortcut::command('l'));
+    app.frame();
     app.ctx.input.text = child.to_string_lossy().into_owned();
     app.frame();
     assert_eq!(app.shell.ws_dir_input, child.to_string_lossy());
@@ -157,7 +159,10 @@ fn path_click_replaces_address_and_parent_button_returns_to_workspace() {
 fn path_suggestion_click_enters_the_selected_directory() {
     let mut app = Workspace::new("suggestion");
     let child = app.shell.engine.workspace_dir.join("2-clips");
-    app.click(810.0, 33.0);
+    app.ctx.input.push_shortcut(Shortcut::command('l'));
+    app.frame();
+    // 浮层在声明后的下一帧才完成布局，先渲染一帧再点击候选。
+    app.frame();
     app.click(355.0, 67.0);
     assert_eq!(app.shell.engine.workspace_dir, child);
 }
