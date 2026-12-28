@@ -1,0 +1,121 @@
+name: Release (Linux)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v[0-9]*.[0-9]*.[0-9]*"]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: linux / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { arch: arm64, runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: 确认版本和产物名称
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "otter") | .version' | tr -d '\r')
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::标签 $GITHUB_REF_NAME 与工作区版本 v$version 不符"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "ASSET=otter-v$version-linux-${{ matrix.arch }}" >> "$GITHUB_ENV"
+          mkdir -p dist
+
+      - name: 安装 Linux 构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libwayland-dev libxkbcommon-dev libx11-dev
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}-packager-0.11.8
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - name: 安装 cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+
+      - name: 构建 GUI
+        env:
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: cargo build --locked --release -p otter --no-default-features --target "$TARGET"
+
+      - name: 生成依赖许可清单并打包
+        run: |
+          cargo about init
+          cargo about generate --locked --manifest-path crates/otter/Cargo.toml \
+            --no-default-features --target "$TARGET" about.hbs -o target/THIRD-PARTY-LICENSES.html
+          test -s target/THIRD-PARTY-LICENSES.html
+          # cargo-packager 会先切到 crates/otter 再打包，输出目录必须用绝对路径。
+          cargo packager --release -p otter --target "$TARGET" \
+            --formats deb --out-dir "$GITHUB_WORKSPACE/package"
+
+      - name: 校验 DEB 架构和程序版本，生成 Linux 便携包
+        run: |
+          mv package/*.deb "dist/$ASSET.deb"
+          test "$(dpkg-deb -f "dist/$ASSET.deb" Architecture)" = '${{ matrix.arch }}'
+          dpkg-deb -x "dist/$ASSET.deb" deb
+          test "$(deb/usr/bin/otter --version)" = "otter $VERSION"
+          tar -czf "dist/$ASSET.tar.gz" LICENSE -C target THIRD-PARTY-LICENSES.html -C "$TARGET/release" otter
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: otter-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: 上传 Linux 安装包到 Release
+    needs: package
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: otter-linux-*
+          merge-multiple: true
+          path: dist
+      - name: 生成校验文件并上传安装包
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          sha256sum otter-* > SHA256SUMS-linux
+          # 三个系统的工作流共用一个 Release：不存在时创建草稿，已存在就直接上传。
+          gh release view "$tag" >/dev/null 2>&1 || \
+            gh release create "$tag" --verify-tag --draft \
+              --title "Otter $tag" --generate-notes \
+              --notes '桌面 GUI 版。请安装包含 ffmpeg 和 ffprobe 的 FFmpeg，DEB 已声明系统依赖。Windows 未签名，macOS 仅作临时签名、未经公证。' || \
+            gh release view "$tag" >/dev/null
+          gh release upload "$tag" otter-* SHA256SUMS-linux --clobber

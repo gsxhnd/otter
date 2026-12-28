@@ -16,10 +16,10 @@
 
 ### 使用 GitHub Actions 打包
 
-[Release](.github/workflows/release.yml) 参考 [CPUI 分发指南](https://cpui.io/zh-cn/guides/distribution/)，用 `cargo-packager` 打包。分发版关闭默认 `tui` 功能，只包含 GUI；源码默认构建仍可使用 `--tui`。macOS ARM64 使用 GitHub 托管 `macos-latest` runner。
+[Release (Windows)](.github/workflows/release-windows.yml)、[Release (macOS)](.github/workflows/release-macos.yml)、[Release (Linux)](.github/workflows/release-linux.yml) 三个工作流参考 [CPUI 分发指南](https://cpui.io/zh-cn/guides/distribution/)，用 `cargo-packager` 打包。分发版关闭默认 `tui` 功能，只包含 GUI；源码默认构建仍可使用 `--tui`。macOS ARM64 使用 GitHub 托管 `macos-latest` runner。
 
-- **试打包**：在 GitHub 的 **Actions → Release → Run workflow** 选择分支。完成后从 **Artifacts** 下载各平台产物，不创建 Release。
-- **准备发布**：更新根目录 `Cargo.toml` 的 `[workspace.package].version` 和 `Cargo.lock` 中 `otter`、`otter-gui` 的版本，提交后推送同版本的 `vX.Y.Z` 标签。五组构建全部成功后，工作流创建包含安装包和 `SHA256SUMS` 的 Release 草稿。检查安装与启动后手动发布。
+- **试打包**：在 GitHub 的 **Actions → Release (Windows / macOS / Linux) → Run workflow** 选择分支。完成后从 **Artifacts** 下载对应系统的产物，不创建 Release。
+- **准备发布**：更新根目录 `Cargo.toml` 的 `[workspace.package].version` 和 `Cargo.lock` 中 `otter`、`otter-gui` 的版本，提交后推送同版本的 `vX.Y.Z` 标签。三个工作流各自构建本系统的安装包，连同 `SHA256SUMS-<系统>` 上传到同一个 Release 草稿；某个系统失败时，修复后单独重跑该系统的工作流即可补齐。检查安装与启动后手动发布。
 
 ## 工作区
 

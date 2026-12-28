@@ -1,0 +1,116 @@
+name: Release (macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v[0-9]*.[0-9]*.[0-9]*"]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: macos / arm64
+    runs-on: macos-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: aarch64-apple-darwin
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: 确认版本和产物名称
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "otter") | .version' | tr -d '\r')
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::标签 $GITHUB_REF_NAME 与工作区版本 v$version 不符"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "ASSET=otter-v$version-macos-arm64" >> "$GITHUB_ENV"
+          mkdir -p dist
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: aarch64-apple-darwin-packager-0.11.8
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - name: 安装 cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+
+      - name: 构建 GUI
+        env:
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: cargo build --locked --release -p otter --no-default-features --target "$TARGET"
+
+      - name: 生成依赖许可清单并打包
+        run: |
+          cargo about init
+          cargo about generate --locked --manifest-path crates/otter/Cargo.toml \
+            --no-default-features --target "$TARGET" about.hbs -o target/THIRD-PARTY-LICENSES.html
+          test -s target/THIRD-PARTY-LICENSES.html
+          # cargo-packager 会先切到 crates/otter 再打包，输出目录必须用绝对路径。
+          cargo packager --release -p otter --target "$TARGET" \
+            --formats app --out-dir "$GITHUB_WORKSPACE/package"
+
+      - name: 校验 macOS 程序架构，临时签名并创建磁盘映像
+        run: |
+          app=package/Otter.app
+          arch=${TARGET%%-*}
+          lipo "$app/Contents/MacOS/otter" -verify_arch "${arch/aarch64/arm64}"
+          codesign --force --sign - --timestamp=none "$app"
+          codesign --verify --strict "$app"
+          mkdir dmg
+          mv "$app" dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname Otter -srcfolder dmg -format UDZO "dist/$ASSET.dmg"
+          hdiutil verify "dist/$ASSET.dmg"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: otter-macos-arm64
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: 上传 macOS 安装包到 Release
+    needs: package
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: otter-macos-*
+          merge-multiple: true
+          path: dist
+      - name: 生成校验文件并上传安装包
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          sha256sum otter-* > SHA256SUMS-macos
+          # 三个系统的工作流共用一个 Release：不存在时创建草稿，已存在就直接上传。
+          gh release view "$tag" >/dev/null 2>&1 || \
+            gh release create "$tag" --verify-tag --draft \
+              --title "Otter $tag" --generate-notes \
+              --notes '桌面 GUI 版。请安装包含 ffmpeg 和 ffprobe 的 FFmpeg，DEB 已声明系统依赖。Windows 未签名，macOS 仅作临时签名、未经公证。' || \
+            gh release view "$tag" >/dev/null
+          gh release upload "$tag" otter-* SHA256SUMS-macos --clobber

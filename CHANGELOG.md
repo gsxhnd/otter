@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- CHORE: 发布流水线按系统拆成 Windows / macOS / Linux 三个独立工作流，各自上传到同一个 Release 草稿；修复 `cargo-packager` 输出目录用相对路径时安装包落在 `crates/otter/package`、导致校验步骤找不到产物的问题
 - FIX: 数据库目录创建失败时，错误信息包含具体目录路径，便于定位权限或沙箱问题
 - REFACTOR: 默认数据目录改为 `~/.config/dev.newma.otter/`（`otter.db`、`shell.conf`），仍可用 `OTTER_DATA_DIR` / `OTTER_SHELL_CONFIG` 覆盖；不自动迁移旧的 `~/.config/otter/` 数据
 - REFACTOR: 项目更名为 Otter（水獭）：crate 改为 `otter-core` / `otter-gui` / `otter-tui` / `otter`，可执行文件改为 `otter`；默认数据目录改为 `~/.config/otter/`（`otter.db`、`shell.conf`），环境变量改为 `OTTER_DATA_DIR` / `OTTER_SHELL_CONFIG`，临时文件前缀改为 `.otter-`；不迁移旧的 `batcher` 数据
