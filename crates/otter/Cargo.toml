@@ -1,6 +1,6 @@
 [package]
 name = "otter"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 publish = false
 
@@ -8,7 +8,36 @@ publish = false
 name = "otter"
 path = "src/main.rs"
 
+[features]
+default = ["tui"]
+tui = ["dep:otter-tui"]
+
 [dependencies]
 otter-core = { workspace = true }
 otter-gui = { workspace = true }
-otter-tui = { workspace = true }
+otter-tui = { workspace = true, optional = true }
+
+[package.metadata.packager]
+product-name = "Otter"
+identifier = "dev.newma.otter"
+authors = ["gsxhnd"]
+homepage = "https://github.com/gsxhnd/otter"
+category = "Video"
+description = "基于 FFmpeg 的视频批处理工具"
+long-description = "支持视频转码、添加字幕、内嵌字体以及逐轨提取音视频、字幕和附件。"
+resources = [
+    { src = "../../LICENSE", target = "LICENSE" },
+    { src = "../../target/THIRD-PARTY-LICENSES.html", target = "THIRD-PARTY-LICENSES.html" },
+]
+
+[package.metadata.packager.macos]
+minimum-system-version = "13.0"
+
+[package.metadata.packager.deb]
+package-name = "otter"
+section = "video"
+depends = [
+    "libc6 (>= 2.35)", "libgcc-s1", "ffmpeg", "xdg-utils", "fontconfig",
+    "libx11-6", "libx11-xcb1", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0",
+    "libwayland-client0",
+]

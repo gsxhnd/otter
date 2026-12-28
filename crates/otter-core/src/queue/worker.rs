@@ -1,6 +1,6 @@
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -128,13 +128,12 @@ pub fn spawn_jobs(
 
             // 只有 ffmpeg 才注入 -progress；其它程序（如测试里的 sh）保持原样。
             let wants_progress = is_ffmpeg(&argv[0]);
-            let mut command = Command::new(&argv[0]);
+            let mut command = crate::media::media_command(&argv[0]);
             if wants_progress {
                 command.arg("-progress").arg("pipe:1").arg("-nostats");
             }
             let child = command
                 .args(&argv[1..])
-                .stdin(Stdio::null())
                 .stdout(if wants_progress {
                     Stdio::piped()
                 } else {

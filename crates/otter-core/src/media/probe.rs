@@ -1,7 +1,6 @@
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::Path;
-use std::process::Command;
 
 use super::{MediaInfo, StreamInfo, StreamKind};
 
@@ -98,7 +97,7 @@ fn parse_f64(raw: Option<&str>) -> Option<f64> {
 /// 调用 ffprobe 读取媒体信息。ffprobe 缺失或失败时返回错误，调用方可以降级显示。
 pub fn probe(path: impl AsRef<Path>) -> Result<MediaInfo, ProbeError> {
     let path = path.as_ref();
-    let output = Command::new("ffprobe")
+    let output = super::media_command("ffprobe")
         .args([
             "-v",
             "error",

@@ -8,6 +8,9 @@ members = [
 resolver = "2"
 default-members = ["crates/otter"]
 
+[workspace.package]
+version = "0.1.0"
+
 [workspace.dependencies]
 otter-core = { path = "crates/otter-core" }
 otter-gui = { path = "crates/otter-gui" }

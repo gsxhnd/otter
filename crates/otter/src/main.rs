@@ -1,8 +1,18 @@
+#![cfg_attr(
+    all(windows, not(feature = "tui"), not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 use std::error::Error;
 
 fn print_help() {
+    let tui = if cfg!(feature = "tui") {
+        "  otter --tui    启动终端 TUI\n"
+    } else {
+        ""
+    };
     println!(
-        "otter {}\n\n用法:\n  otter          启动桌面 GUI（默认）\n  otter --gui    启动桌面 GUI\n  otter --tui    启动终端 TUI\n  otter --help   显示帮助\n  otter --version 显示版本\n\n数据文件: {}（SQLite / SeaORM）",
+        "otter {}\n\n用法:\n  otter          启动桌面 GUI（默认）\n  otter --gui    启动桌面 GUI\n{tui}  otter --help   显示帮助\n  otter --version 显示版本\n\n数据文件: {}（SQLite / SeaORM）",
         env!("CARGO_PKG_VERSION"),
         otter_core::store::default_data_dir()
             .join(otter_core::DB_FILE)
@@ -16,6 +26,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         None | Some("--gui") | Some("gui") => {
             otter_gui::run().map_err(|error| Box::new(error) as Box<dyn Error>)
         }
+        #[cfg(feature = "tui")]
         Some("--tui") | Some("tui") => otter_tui::run(),
         Some("--help") | Some("-h") => {
             print_help();

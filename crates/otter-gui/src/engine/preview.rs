@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use cpui::Bitmap;
@@ -72,7 +72,7 @@ impl FramePreview {
 }
 
 fn read_frame(path: &Path, seek: f64) -> Option<Bitmap> {
-    let output = Command::new("ffmpeg")
+    let output = otter_core::media::media_command("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", &format!("{seek:.3}"),
             "-threads", "1", "-i"])
         .arg(path)

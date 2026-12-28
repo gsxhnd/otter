@@ -3,10 +3,33 @@ mod probe;
 mod scan;
 
 use serde::{Deserialize, Serialize};
+use std::process::{Command, Stdio};
 
 pub use format::{format_bitrate, format_duration, format_elapsed, format_size};
 pub use probe::{ProbeError, parse_frame_rate, probe};
 pub use scan::{DirListing, scan_dir, scan_fonts, scan_inputs, scan_inputs_with, scan_videos};
+
+/// 桌面启动时兼容 Homebrew 的安装路径，并避免 Windows 弹出子进程控制台。
+pub fn media_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command.stdin(Stdio::null());
+    #[cfg(target_os = "macos")]
+    if matches!(program, "ffmpeg" | "ffprobe") {
+        let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+        let brew = ["/opt/homebrew/bin".into(), "/usr/local/bin".into()];
+        let paths = std::env::split_paths(&path).chain(brew);
+        if let Ok(path) = std::env::join_paths(paths) {
+            command.env("PATH", path);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
 
 /// 流类型。附件与数据流也保留，界面自行决定是否展示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
