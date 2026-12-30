@@ -13,15 +13,33 @@ pub(crate) use source::{SourcePreview, expand_home, extract_output};
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{OnceLock, mpsc};
 
 use execution::ActiveRun;
+use otter_core::logging::{self, TaskLogEvent};
 use otter_core::model::Task;
 use otter_core::presets::builtin_presets;
 use otter_core::store::Store;
 use otter_ffmpeg::Preset;
 use otter_ffmpeg::media::{DirListing, MediaInfo};
 use otter_ffmpeg::queue::QueueEvent;
+
+/// 共享的后台 tokio runtime：队列执行、探测、预览与扫描都在这里运行。
+fn runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .thread_name("otter-worker")
+            .build()
+            .expect("无法创建后台 tokio runtime")
+    })
+}
+
+pub(super) fn runtime_handle() -> tokio::runtime::Handle {
+    runtime().handle().clone()
+}
 
 /// 一次探测请求的结果。
 pub struct ProbeResult {
@@ -51,14 +69,19 @@ pub struct Engine {
     events_rx: mpsc::Receiver<QueueEvent>,
     probe_tx: mpsc::Sender<ProbeResult>,
     probe_rx: mpsc::Receiver<ProbeResult>,
+    log_rx: mpsc::Receiver<TaskLogEvent>,
+    /// 新建/修改任务构建期间发出的日志，任务落地后再写入快照。
+    pending_logs: HashMap<String, Vec<TaskLogEvent>>,
     /// 最近一次操作的结果说明，界面在状态区展示。
     pub status: String,
 }
 
 impl Engine {
     pub fn new(store: Store) -> Self {
+        logging::init();
         let (events_tx, events_rx) = mpsc::channel();
         let (probe_tx, probe_rx) = mpsc::channel();
+        let log_rx = logging::subscribe();
         let mut engine = Self {
             store,
             tasks: Vec::new(),
@@ -76,6 +99,8 @@ impl Engine {
             events_rx,
             probe_tx,
             probe_rx,
+            log_rx,
+            pending_logs: HashMap::new(),
             status: String::new(),
         };
         engine.reload();

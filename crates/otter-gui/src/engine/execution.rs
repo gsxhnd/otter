@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use otter_core::logging;
 use otter_core::model::{Attempt, LogLevel, Status, Task};
 use otter_ffmpeg::media::format_elapsed;
 use otter_ffmpeg::queue::{self, QueueEvent, RunHandle};
@@ -31,6 +32,7 @@ impl Engine {
         while let Ok(event) = self.events_rx.try_recv() {
             self.apply_event(event);
         }
+        self.drain_task_logs();
 
         // 执行中的任务刷新已用时，界面直接读 elapsed 字段。
         for task in &mut self.tasks {
@@ -42,6 +44,31 @@ impl Engine {
 
     fn task_item_index(&self, id: &str, index: usize) -> Option<usize> {
         self.runs.get(id).map(|run| run.first_item + index)
+    }
+
+    /// 把 tracing layer 回传的任务日志写入任务快照；任务尚未落地时先缓存。
+    pub(super) fn drain_task_logs(&mut self) {
+        while let Ok(event) = self.log_rx.try_recv() {
+            if let Some(task) = self.tasks.iter_mut().find(|task| task.id == event.task_id) {
+                event.apply(task);
+            } else {
+                self.pending_logs
+                    .entry(event.task_id.clone())
+                    .or_default()
+                    .push(event);
+            }
+        }
+    }
+
+    pub(super) fn emit_task_log(
+        &mut self,
+        task_id: &str,
+        attempt: Option<usize>,
+        level: LogLevel,
+        text: impl AsRef<str>,
+    ) {
+        logging::task_log(task_id, attempt, level, text);
+        self.drain_task_logs();
     }
 
     pub(super) fn apply_event(&mut self, event: QueueEvent) {
@@ -71,11 +98,13 @@ impl Engine {
                         task.command = argv.clone();
                     }
                     begin_attempt(task, item);
-                    task.push_log(
-                        LogLevel::Info,
-                        format!("开始执行子任务 {}/{}", index + 1, total),
-                    );
                 }
+                self.emit_task_log(
+                    &task_id,
+                    None,
+                    LogLevel::Info,
+                    format!("开始执行子任务 {}/{}", index + 1, total),
+                );
             }
             QueueEvent::Progress {
                 task_id,
@@ -120,13 +149,12 @@ impl Engine {
             }
             QueueEvent::Log { task_id, line } => {
                 let item = self.runs.get(&task_id).map(|run| run.next_item);
-                if let Some(task) = self.task_mut(&task_id) {
-                    // Worker 在发送 CommandFinished 前等待 stderr 读完，日志属于当前子任务。
-                    if let Some(attempt) = item.and_then(|item| running_attempt(task, item)) {
-                        attempt.push_log(LogLevel::Info, &line);
-                    }
-                    task.push_log(LogLevel::Info, line);
+                // Worker 在发送 CommandFinished 前等待 stderr 读完，日志属于当前子任务。
+                logging::task_log(&task_id, None, LogLevel::Info, &line);
+                if let Some(item) = item {
+                    logging::task_log(&task_id, Some(item), LogLevel::Info, &line);
                 }
+                self.drain_task_logs();
             }
             QueueEvent::Finished { task_id } => {
                 if self.runs.remove(&task_id).is_none() {
@@ -136,6 +164,7 @@ impl Engine {
                     task.finish();
                     task.speed = "—".into();
                 }
+                self.drain_task_logs();
                 self.persist(&task_id);
                 self.status = format!("任务 {task_id} 已完成");
             }
@@ -143,8 +172,8 @@ impl Engine {
                 let Some(run) = self.runs.remove(&task_id) else {
                     return;
                 };
+                let item = run.next_item;
                 if let Some(task) = self.task_mut(&task_id) {
-                    let item = run.next_item;
                     if let Some(sub) = task.subtasks.get_mut(item) {
                         sub.status = Status::Failed;
                         if let Some(argv) = task.commands.get(item) {
@@ -155,13 +184,21 @@ impl Engine {
                             begin_attempt(task, item);
                         }
                         if let Some(attempt) = running_attempt(task, item) {
-                            attempt.push_log(LogLevel::Error, &message);
                             finish_attempt(attempt, Status::Failed, run.attempt_started);
                         }
                     }
-                    task.fail(message.clone());
+                    task.fail();
                     task.speed = "—".into();
                 }
+                let attempt_index = self
+                    .task(&task_id)
+                    .is_some_and(|task| task.subtasks.get(item).is_some())
+                    .then_some(item);
+                logging::task_log(&task_id, None, LogLevel::Error, &message);
+                if let Some(item) = attempt_index {
+                    logging::task_log(&task_id, Some(item), LogLevel::Error, &message);
+                }
+                self.drain_task_logs();
                 self.persist(&task_id);
                 self.status = format!("任务 {task_id} 失败: {message}");
             }
@@ -204,21 +241,23 @@ impl Engine {
         if self.runs.contains_key(task_id) {
             return Err("任务已在执行".into());
         }
-        let Some(task) = self.task_mut(task_id) else {
-            return Err("任务不存在".into());
-        };
-        if task.commands.is_empty() {
-            return Err("该任务没有可执行命令".into());
+        {
+            let Some(task) = self.task_mut(task_id) else {
+                return Err("任务不存在".into());
+            };
+            if task.commands.is_empty() {
+                return Err("该任务没有可执行命令".into());
+            }
+            task.status = Status::Queued;
+            task.elapsed = "—".into();
+            task.speed = "—".into();
+            for sub in &mut task.subtasks {
+                sub.status = Status::Queued;
+                sub.progress = 0.0;
+                sub.duration.clear();
+            }
         }
-        task.status = Status::Queued;
-        task.elapsed = "—".into();
-        task.speed = "—".into();
-        for sub in &mut task.subtasks {
-            sub.status = Status::Queued;
-            sub.progress = 0.0;
-            sub.duration.clear();
-        }
-        task.push_log(LogLevel::Info, "重新执行：已重置全部子任务");
+        self.emit_task_log(task_id, None, LogLevel::Info, "重新执行：已重置全部子任务");
         self.persist(task_id);
         self.start_with(task_id, true)
     }
@@ -231,44 +270,51 @@ impl Engine {
         let Some(index) = self.tasks.iter().position(|task| task.id == task_id) else {
             return Err("任务不存在".into());
         };
-        let task = &mut self.tasks[index];
-        if task.commands.is_empty() {
-            return Err("该任务没有可执行命令".into());
-        }
         // 队列回报的索引从零开始；继续执行时要映射回任务快照的索引。
-        let resume_from = task
-            .subtasks
-            .iter()
-            .position(|sub| sub.status != Status::Done)
-            .unwrap_or(0);
-        let jobs: Vec<_> = task
-            .commands
-            .iter()
-            .enumerate()
-            .skip(resume_from)
-            .map(|(item, argv)| {
-                let overwrite = force_overwrite
-                    || argv
-                        .iter()
-                        .take_while(|arg| arg.as_str() != "-i")
-                        .any(|arg| arg == "-y");
-                otter_core::queue::job_for_task_item(task, item, overwrite)
-            })
-            .collect::<Result<_, _>>()?;
+        let (resume_from, jobs) = {
+            let task = &self.tasks[index];
+            if task.commands.is_empty() {
+                return Err("该任务没有可执行命令".into());
+            }
+            let resume_from = task
+                .subtasks
+                .iter()
+                .position(|sub| sub.status != Status::Done)
+                .unwrap_or(0);
+            let jobs: Vec<_> = task
+                .commands
+                .iter()
+                .enumerate()
+                .skip(resume_from)
+                .map(|(item, argv)| {
+                    let overwrite = force_overwrite
+                        || argv
+                            .iter()
+                            .take_while(|arg| arg.as_str() != "-i")
+                            .any(|arg| arg == "-y");
+                    otter_core::queue::job_for_task_item(task, item, overwrite)
+                })
+                .collect::<Result<_, _>>()?;
+            (resume_from, jobs)
+        };
         if jobs.is_empty() {
             return Err("没有需要执行的命令".into());
         }
-        let mut started = task.clone();
+        let mut started = self.tasks[index].clone();
         started.start();
-        started.push_log(
+        self.tasks[index] = started;
+        self.emit_task_log(
+            task_id,
+            None,
             LogLevel::Info,
             format!("已启动 ffmpeg（{} 条命令）", jobs.len()),
         );
+        let snapshot = self.tasks[index].clone();
         self.store
-            .save_task(&started)
+            .save_task(&snapshot)
             .map_err(|error| format!("保存执行状态失败：{error}"))?;
-        *task = started;
-        let handle = queue::spawn_jobs(task_id.to_string(), jobs, self.events_tx.clone());
+        let runtime = super::runtime_handle();
+        let handle = queue::spawn_jobs(&runtime, task_id.to_string(), jobs, self.events_tx.clone());
         self.runs.insert(
             task_id.to_owned(),
             ActiveRun {
@@ -290,7 +336,7 @@ impl Engine {
         }
     }
 
-    /// 关闭时中止所有仍在跑的进程并释放数据库锁。
+    /// 关闭时中止所有仍在跑的进程并刷新存储。
     pub fn close(&mut self) {
         for run in self.runs.values() {
             run.handle.stop();

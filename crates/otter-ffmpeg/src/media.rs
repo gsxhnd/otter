@@ -31,6 +31,27 @@ pub fn media_command(program: &str) -> Command {
     command
 }
 
+/// 与 `media_command` 相同的运行环境处理，供 `tokio::process` 使用。
+pub fn media_command_tokio(program: &str) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(program);
+    command.stdin(Stdio::null());
+    #[cfg(target_os = "macos")]
+    if matches!(program, "ffmpeg" | "ffprobe") {
+        let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+        let brew = ["/opt/homebrew/bin".into(), "/usr/local/bin".into()];
+        let paths = std::env::split_paths(&path).chain(brew);
+        if let Ok(path) = std::env::join_paths(paths) {
+            command.env("PATH", path);
+        }
+    }
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 /// 流类型。附件与数据流也保留，界面自行决定是否展示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

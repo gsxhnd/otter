@@ -1,3 +1,4 @@
+pub mod logging;
 pub mod model;
 pub mod plan;
 pub mod presets;

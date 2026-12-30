@@ -78,7 +78,7 @@ impl SourcePreview {
         self.files = None;
         let (sender, receiver) = mpsc::channel();
         self.receiver = Some(receiver);
-        std::thread::spawn(move || {
+        super::runtime_handle().spawn_blocking(move || {
             let source = expand_home(&source);
             let output = task_output(&source, &output);
             let files = task_inputs(&source, &output, &[]).ok().map(Cow::into_owned);

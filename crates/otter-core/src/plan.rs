@@ -58,7 +58,7 @@ impl TaskPlan {
         }
         task.command = task.commands.first().cloned().unwrap_or_default();
         for note in self.notes {
-            task.push_log(LogLevel::Warn, note);
+            crate::logging::task_log(&task.id, None, LogLevel::Warn, note);
         }
         task
     }
@@ -86,7 +86,17 @@ mod tests {
             build_track_job(PathBuf::from(input).as_path(), &stream, &dir, "").unwrap()
         });
         let plan = TaskPlan::new(jobs.into(), vec!["跳过缺失字幕".into()]).unwrap();
-        let task = plan.into_task(Task::new("1", "提取", "提取"), "—");
+        let events = crate::logging::subscribe();
+        let task = plan.into_task(Task::new("plan-dedup", "提取", "提取"), "—");
+        let mut notes = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if event.task_id == "plan-dedup" {
+                notes.push(event);
+            }
+        }
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].line.level, LogLevel::Warn);
+        assert_eq!(notes[0].line.text, "跳过缺失字幕");
         assert_eq!(task.total(), 2);
         assert!(task.outputs[0].ends_with("video.t2.ttf"));
         assert!(task.outputs[1].ends_with("video.t2-2.ttf"));
@@ -95,7 +105,6 @@ mod tests {
             assert_eq!(argv.last().unwrap(), "-");
         }
         assert_eq!(task.command, task.commands[0]);
-        assert_eq!(task.logs[0].level, LogLevel::Warn);
     }
 
     #[test]

@@ -98,6 +98,7 @@ impl Store {
         if let Ok(mut guard) = self.warnings.lock()
             && !guard.contains(&message)
         {
+            tracing::warn!("{message}");
             guard.push(message);
         }
     }
@@ -446,7 +447,8 @@ mod tests {
             task.outputs.push(format!("result/{i}.mkv"));
         }
         for i in 1..500 {
-            task.push_log(LogLevel::Info, format!("进度 {i}：'?,()'"));
+            task.logs
+                .push(LogLine::new(LogLevel::Info, format!("进度 {i}：'?,()'")));
         }
         task.attempts = vec![
             Vec::new(),

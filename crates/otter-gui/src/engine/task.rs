@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use otter_core::logging;
 use otter_core::model::{LogLevel, Status, Task};
 use otter_core::plan::subtitle::SubtitlePattern;
 use otter_core::plan::{TaskPlan, VideoBatch};
@@ -34,6 +35,7 @@ impl Engine {
         edit_id: Option<&str>,
         build: impl FnOnce(String, &[Preset]) -> Result<Task, String>,
     ) -> Result<String, String> {
+        self.drain_task_logs();
         let (id, index) = if let Some(id) = edit_id {
             let index = self
                 .tasks
@@ -47,12 +49,29 @@ impl Engine {
         } else {
             (Self::next_id(), None)
         };
-        let task = build(id.clone(), &self.presets)?;
-        self.store
-            .save_task(&task)
-            .map_err(|error| format!("保存任务失败：{error}"))?;
+        // 修改任务时先移出旧快照，构建期间发出的日志会进入 pending 并写到新快照。
+        let mut old = index.map(|index| self.tasks.remove(index));
+        let mut task = match build(id.clone(), &self.presets) {
+            Ok(task) => task,
+            Err(error) => {
+                if let (Some(index), Some(old)) = (index, old.take()) {
+                    self.tasks.insert(index, old);
+                }
+                return Err(error);
+            }
+        };
+        self.drain_task_logs();
+        for event in self.pending_logs.remove(&id).unwrap_or_default() {
+            event.apply(&mut task);
+        }
+        if let Err(error) = self.store.save_task(&task) {
+            if let (Some(index), Some(old)) = (index, old.take()) {
+                self.tasks.insert(index, old);
+            }
+            return Err(format!("保存任务失败：{error}"));
+        }
         if let Some(index) = index {
-            self.tasks[index] = task;
+            self.tasks.insert(index, task);
             self.status = format!("已更新任务 {id}");
         } else {
             self.tasks.push(task);
@@ -77,6 +96,7 @@ impl Engine {
             .delete_task(task_id)
             .map_err(|error| format!("删除任务失败：{error}"))?;
         self.tasks.retain(|task| task.id != task_id);
+        self.pending_logs.remove(task_id);
         if let Some(run) = self.runs.remove(task_id) {
             run.handle.stop();
             run.handle.join();
@@ -155,8 +175,10 @@ impl TaskDraft {
         task.source = source.to_string_lossy().into_owned();
         task.output = output.to_string_lossy().into_owned();
         task.task_form = Some(FormSnapshot::from_task_draft(self, &preset.id).to_task_form()?);
-        let mut task = plan.into_task(task, "—");
-        task.push_log(
+        let task = plan.into_task(task, "—");
+        logging::task_log(
+            &task.id,
+            None,
             LogLevel::Info,
             format!(
                 "已创建任务，{} 个输入，{subtitle_count} 条字幕，{font_count} 个字体",
@@ -264,8 +286,8 @@ impl ExtractDraft {
         task.output = job.output.to_string_lossy().into_owned();
         task.task_form = Some(FormSnapshot::Extract(self.clone()).to_task_form()?);
         let plan = TaskPlan::new(vec![job], Vec::new()).map_err(|error| error.to_string())?;
-        let mut task = plan.into_task(task, "—");
-        task.push_log(LogLevel::Info, "提取任务已就绪，等待执行");
+        let task = plan.into_task(task, "—");
+        logging::task_log(&task.id, None, LogLevel::Info, "提取任务已就绪，等待执行");
         Ok(task)
     }
 }

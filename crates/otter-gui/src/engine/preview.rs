@@ -33,14 +33,19 @@ impl FramePreview {
         self.discard = self.is_pending();
     }
 
-    pub(super) fn request(&mut self, path: &Path, duration: Option<f64>) {
+    pub(super) fn request(
+        &mut self,
+        runtime: &tokio::runtime::Handle,
+        path: &Path,
+        duration: Option<f64>,
+    ) {
         if self.is_pending() || self.ready(path).is_some() {
             return;
         }
         let path = path.to_path_buf();
         let (tx, rx) = mpsc::channel();
         self.worker = Some(rx);
-        std::thread::spawn(move || {
+        runtime.spawn_blocking(move || {
             let seek = duration
                 .filter(|value| value.is_finite() && *value > 0.0)
                 .map_or(0.0, |seconds| (seconds * 0.1).min(30.0));

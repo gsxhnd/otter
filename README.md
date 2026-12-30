@@ -59,6 +59,10 @@ cargo build --release -p otter
 - 所有写入使用同目录临时文件 + 原子替换；单个任务文件损坏时跳过并提示。
 - 旧版本的 `otter.db`（SQLite）不会读取或迁移。
 
+## 日志
+
+诊断日志通过 `tracing` 输出到 stderr，级别由 `RUST_LOG` 控制（默认 `info`）。任务执行日志也以 tracing 事件产生，由自定义 layer 回传并随任务 JSON 保存，供界面查看。
+
 ## 测试
 
 ```bash

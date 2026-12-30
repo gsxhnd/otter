@@ -66,7 +66,7 @@ impl Engine {
         true
     }
 
-    /// 命中缓存直接返回；未命中则在后台线程起 ffprobe，结果经 `drain` 回到界面。
+    /// 命中缓存直接返回；未命中则在后台 tokio 阻塞任务里起 ffprobe，结果经 `drain` 回到界面。
     pub fn request_probe(&mut self, path: &Path) {
         if self.probing.len() >= 4
             || self.probes.contains_key(path)
@@ -79,7 +79,7 @@ impl Engine {
         self.probing.push(path.clone());
         let tx = self.probe_tx.clone();
         let generation = self.probe_generation;
-        std::thread::spawn(move || {
+        super::runtime_handle().spawn_blocking(move || {
             let info = media::probe(&path).map_err(|error| error.to_string());
             let _ = tx.send(ProbeResult {
                 path,
@@ -90,9 +90,11 @@ impl Engine {
     }
 
     pub fn request_preview(&mut self, path: &Path) {
-        if let Some(info) = self.probes.get(path) {
-            self.frame_preview.request(path, info.duration);
-        }
+        let Some(duration) = self.probes.get(path).map(|info| info.duration) else {
+            return;
+        };
+        self.frame_preview
+            .request(&super::runtime_handle(), path, duration);
     }
 
     pub fn preview(&self, path: &Path) -> Option<Option<&cpui::Bitmap>> {

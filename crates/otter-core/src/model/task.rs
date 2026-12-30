@@ -74,6 +74,28 @@ pub enum LogLevel {
     Command,
 }
 
+impl LogLevel {
+    pub fn key(self) -> &'static str {
+        match self {
+            LogLevel::Info => "info",
+            LogLevel::Ok => "ok",
+            LogLevel::Warn => "warn",
+            LogLevel::Error => "error",
+            LogLevel::Command => "command",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "ok" => LogLevel::Ok,
+            "warn" => LogLevel::Warn,
+            "error" => LogLevel::Error,
+            "command" => LogLevel::Command,
+            _ => LogLevel::Info,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LogLine {
     pub time: String,
@@ -100,16 +122,16 @@ pub struct Attempt {
 }
 
 impl Attempt {
-    pub fn push_log(&mut self, level: LogLevel, text: impl Into<String>) {
-        push_log(&mut self.logs, level, text);
+    pub(crate) fn push_line(&mut self, line: LogLine) {
+        push_line(&mut self.logs, line);
     }
 }
 
-fn push_log(logs: &mut Vec<LogLine>, level: LogLevel, text: impl Into<String>) {
+fn push_line(logs: &mut Vec<LogLine>, line: LogLine) {
     const MAX_LOGS: usize = 500;
     let overflow = logs.len().saturating_sub(MAX_LOGS - 1);
     logs.drain(..overflow);
-    logs.push(LogLine::new(level, text));
+    logs.push(line);
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -165,8 +187,8 @@ impl Task {
         }
     }
 
-    pub fn push_log(&mut self, level: LogLevel, text: impl Into<String>) {
-        push_log(&mut self.logs, level, text);
+    pub(crate) fn push_line(&mut self, line: LogLine) {
+        push_line(&mut self.logs, line);
     }
 
     pub fn remove_subtask(&mut self, index: usize) -> bool {
@@ -305,7 +327,7 @@ impl Task {
         }
     }
 
-    pub fn fail(&mut self, message: impl Into<String>) {
+    pub fn fail(&mut self) {
         self.status = Status::Failed;
         if let Some(subtask) = self
             .subtasks
@@ -314,7 +336,6 @@ impl Task {
         {
             subtask.status = Status::Failed;
         }
-        self.push_log(LogLevel::Error, message);
     }
 }
 

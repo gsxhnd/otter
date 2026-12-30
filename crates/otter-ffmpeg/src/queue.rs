@@ -2,10 +2,8 @@ mod progress;
 mod worker;
 
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
-use std::thread::JoinHandle;
+use std::sync::{Arc, mpsc};
 
 use crate::command::{check_output, input_paths};
 
@@ -120,29 +118,19 @@ impl QueueJob {
 
 pub struct RunHandle {
     pub task_id: String,
-    stop: Arc<AtomicBool>,
-    cancelled: Arc<AtomicBool>,
-    child: Arc<Mutex<Option<Child>>>,
-    join: Option<JoinHandle<()>>,
+    stop_tx: tokio::sync::watch::Sender<bool>,
+    finished: Arc<AtomicBool>,
+    done_rx: Option<mpsc::Receiver<()>>,
 }
 
 impl RunHandle {
-    /// 请求停止当前进程，并等待 worker 线程退出。
+    /// 请求停止当前进程；后台任务收到通知后 kill 子进程并退出。
     pub fn stop(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
-        self.stop.store(true, Ordering::SeqCst);
-        if let Ok(mut guard) = self.child.lock()
-            && let Some(child) = guard.as_mut()
-        {
-            let _ = child.kill();
-        }
+        let _ = self.stop_tx.send(true);
     }
 
     pub fn is_running(&self) -> bool {
-        self.join
-            .as_ref()
-            .map(|handle| !handle.is_finished())
-            .unwrap_or(false)
+        !self.finished.load(Ordering::SeqCst)
     }
 
     pub fn join(mut self) {
@@ -150,15 +138,20 @@ impl RunHandle {
     }
 
     pub fn wait(&mut self) {
-        if let Some(handle) = self.join.take() {
-            let _ = handle.join();
+        if self.finished.load(Ordering::SeqCst) {
+            self.done_rx = None;
+            return;
         }
+        if let Some(done_rx) = self.done_rx.take() {
+            let _ = done_rx.recv();
+        }
+        self.finished.store(true, Ordering::SeqCst);
     }
 }
 
 impl Drop for RunHandle {
     fn drop(&mut self) {
-        if self.join.is_some() {
+        if self.done_rx.is_some() {
             self.stop();
             self.wait();
         }
@@ -167,11 +160,12 @@ impl Drop for RunHandle {
 
 /// 启动单条 argv（不经过 shell），兼容旧调用。
 pub fn spawn(
+    runtime: &tokio::runtime::Handle,
     task_id: impl Into<String>,
     argv: Vec<String>,
     events: mpsc::Sender<QueueEvent>,
 ) -> RunHandle {
-    spawn_jobs(task_id, vec![QueueJob::command(argv)], events)
+    spawn_jobs(runtime, task_id, vec![QueueJob::command(argv)], events)
 }
 
 #[cfg(test)]
@@ -237,10 +231,20 @@ mod tests {
 
     use crate::test_support::temp_dir;
 
+    fn test_runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
     #[test]
     fn successful_process_reports_started_and_finished() {
+        let runtime = test_runtime();
         let (tx, rx) = mpsc::channel();
         let handle = spawn(
+            runtime.handle(),
             "task-1",
             vec!["sh".into(), "-c".into(), "echo hello".into()],
             tx,
@@ -253,8 +257,10 @@ mod tests {
 
     #[test]
     fn failing_process_reports_failure_with_exit_code() {
+        let runtime = test_runtime();
         let (tx, rx) = mpsc::channel();
         let handle = spawn(
+            runtime.handle(),
             "task-2",
             vec!["sh".into(), "-c".into(), "echo boom >&2; exit 2".into()],
             tx,
@@ -268,8 +274,10 @@ mod tests {
 
     #[test]
     fn stop_kills_a_running_process_and_reports_cancelled() {
+        let runtime = test_runtime();
         let (tx, rx) = mpsc::channel();
         let handle = spawn(
+            runtime.handle(),
             "task-3",
             vec!["sh".into(), "-c".into(), "sleep 5".into()],
             tx,
@@ -297,12 +305,13 @@ mod tests {
 
     #[test]
     fn multiple_jobs_run_sequentially_and_report_each_command() {
+        let runtime = test_runtime();
         let (tx, rx) = mpsc::channel();
         let jobs = vec![
             QueueJob::command(vec!["sh".into(), "-c".into(), "echo first".into()]),
             QueueJob::command(vec!["sh".into(), "-c".into(), "echo second".into()]),
         ];
-        let handle = spawn_jobs("multi", jobs, tx);
+        let handle = spawn_jobs(runtime.handle(), "multi", jobs, tx);
         handle.join();
         let events = collect(rx);
         let started: Vec<usize> = events
@@ -329,6 +338,7 @@ mod tests {
 
     #[test]
     fn output_job_writes_temp_and_commits_after_success() {
+        let runtime = test_runtime();
         let dir = temp_dir("commit");
         let final_path = dir.join("result").join("out.txt");
         let argv = vec![
@@ -340,6 +350,7 @@ mod tests {
         ];
         let (tx, rx) = mpsc::channel();
         let handle = spawn_jobs(
+            runtime.handle(),
             "out-ok",
             vec![QueueJob::with_output(
                 argv.clone(),
@@ -362,6 +373,7 @@ mod tests {
 
     #[test]
     fn output_job_refuses_overwrite_without_authorization_and_cleans_temp() {
+        let runtime = test_runtime();
         let dir = temp_dir("exists");
         let final_path = dir.join("out.txt");
         std::fs::write(&final_path, b"old").unwrap();
@@ -374,6 +386,7 @@ mod tests {
         ];
         let (tx, rx) = mpsc::channel();
         let handle = spawn_jobs(
+            runtime.handle(),
             "out-exists",
             vec![QueueJob::with_output(argv, final_path.clone(), false)],
             tx,
@@ -395,6 +408,7 @@ mod tests {
 
     #[test]
     fn output_job_with_overwrite_flag_replaces_existing() {
+        let runtime = test_runtime();
         let dir = temp_dir("overwrite");
         let final_path = dir.join("out.txt");
         std::fs::write(&final_path, b"old").unwrap();
@@ -407,6 +421,7 @@ mod tests {
         ];
         let (tx, rx) = mpsc::channel();
         let handle = spawn_jobs(
+            runtime.handle(),
             "out-overwrite",
             vec![QueueJob::with_output(argv, final_path.clone(), true)],
             tx,
@@ -425,6 +440,7 @@ mod tests {
             eprintln!("跳过：未找到 ffmpeg");
             return;
         }
+        let runtime = test_runtime();
         let dir = temp_dir("real-ffmpeg");
         let input = dir.join("in.mp4");
         let generated = Command::new("ffmpeg")
@@ -466,6 +482,7 @@ mod tests {
         ];
         let (tx, rx) = mpsc::channel();
         let handle = spawn_jobs(
+            runtime.handle(),
             "real",
             vec![
                 QueueJob::with_output(argv, final_path.clone(), true).with_duration(Some(duration)),
