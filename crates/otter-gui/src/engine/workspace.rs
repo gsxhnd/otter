@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use otter_core::media::{self, scan_dir};
+use otter_ffmpeg::media::{self, scan_dir};
 
 use super::{Engine, ProbeResult};
 

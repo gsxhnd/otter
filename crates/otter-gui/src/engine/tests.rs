@@ -3,9 +3,9 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::model::{ExtractDraft, FormSnapshot, SubtitleDraft, TaskDraft};
-use otter_core::command::PlannedJob;
 use otter_core::model::Status;
 use otter_core::plan::TaskPlan;
+use otter_ffmpeg::command::PlannedJob;
 
 fn test_engine(name: &str) -> (Engine, PathBuf) {
     let root = std::env::temp_dir().join(format!("otter-gui-{name}-{}", std::process::id()));

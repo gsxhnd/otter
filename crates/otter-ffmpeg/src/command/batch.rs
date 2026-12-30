@@ -13,12 +13,12 @@ pub enum BatchTarget {
 }
 
 impl BatchTarget {
-    pub(crate) fn is_single_file(self, inputs: &[PathBuf], output: &Path) -> bool {
+    pub fn is_single_file(self, inputs: &[PathBuf], output: &Path) -> bool {
         self == Self::Auto && inputs.len() == 1 && !output.is_dir() && output.extension().is_some()
     }
 }
 
-pub(crate) fn main_job(
+pub fn main_job(
     template: &VideoBatchOption,
     input: &Path,
     target: &Path,

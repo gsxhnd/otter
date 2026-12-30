@@ -1,4 +1,4 @@
-use crate::model::Preset;
+use otter_ffmpeg::Preset;
 
 /// 首次启动时使用的内置预设。
 pub fn builtin_presets() -> Vec<Preset> {
@@ -36,7 +36,7 @@ pub fn builtin_presets() -> Vec<Preset> {
             "NVIDIA 硬件编码，适合大批量快速输出",
             "hevc_nvenc",
             23.0,
-            "fast",
+            "medium",
             "keep",
         ),
         make(
@@ -69,24 +69,6 @@ pub fn builtin_presets() -> Vec<Preset> {
     ]
 }
 
-pub use crate::command::encode::preset_uses_crf;
-
-/// 将预设转换成与执行参数一致的文本，供界面展示或编辑。
-pub fn preset_args(preset: &Preset) -> String {
-    if let Some(args) = &preset.command_args
-        && crate::command::parse_advance(args).is_ok_and(|parsed| !parsed.is_empty())
-    {
-        return args.clone();
-    }
-    let mut args = Vec::new();
-    crate::command::encode::append_encoding(&mut args, preset);
-    crate::command::encode::append_container_options(&mut args, preset);
-    if !preset.args.trim().is_empty() && crate::command::parse_advance(&preset.args).is_ok() {
-        args.push(preset.args.trim().to_owned());
-    }
-    args.join(" ")
-}
-
 fn make(
     id: &str,
     name: &str,
@@ -109,8 +91,7 @@ fn make(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::{build_command, parse_advance};
-    use crate::model::VideoBatchOption;
+    use otter_ffmpeg::{VideoBatchOption, build_command, parse_advance, preset_args};
 
     #[test]
     fn displayed_encoding_args_match_executed_args_for_every_builtin_preset() {

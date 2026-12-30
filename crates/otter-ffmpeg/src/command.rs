@@ -5,18 +5,34 @@ use crate::model::{ExtractOption, Preset, VideoBatchOption};
 mod args;
 mod batch;
 mod display;
-pub(crate) mod encode;
+pub mod encode;
 mod extract;
 mod paths;
 
 pub use args::parse_advance;
-pub(crate) use batch::main_job;
+pub use batch::main_job;
 pub use batch::{BatchTarget, build_batch_plan, plan_batch_target, plan_directory_batch};
 pub use display::format_command;
 
 pub use extract::{build_remove_tracks_job, build_track_job, supports_track};
 pub(crate) use paths::path_key as scan_path_key;
 pub use paths::{check_output, finish_plan, input_paths};
+
+/// 将预设转换成与执行参数一致的文本，供界面展示或编辑。
+pub fn preset_args(preset: &Preset) -> String {
+    if let Some(args) = &preset.command_args
+        && parse_advance(args).is_ok_and(|parsed| !parsed.is_empty())
+    {
+        return args.clone();
+    }
+    let mut args = Vec::new();
+    encode::append_encoding(&mut args, preset);
+    encode::append_container_options(&mut args, preset);
+    if !preset.args.trim().is_empty() && parse_advance(&preset.args).is_ok() {
+        args.push(preset.args.trim().to_owned());
+    }
+    args.join(" ")
+}
 
 fn base_args(overwrite: bool) -> Vec<String> {
     [
@@ -38,7 +54,7 @@ fn append_attachment(args: &mut Vec<String>, font: &std::path::Path, index: usiz
     ]);
 }
 
-pub(crate) fn output_arg_index(argv: &[String]) -> usize {
+pub fn output_arg_index(argv: &[String]) -> usize {
     argv.iter()
         .take_while(|arg| *arg != "-i")
         .position(|arg| arg.starts_with("-dump_attachment:"))
@@ -280,8 +296,8 @@ mod tests {
         assert_eq!(args[idx + 1], "yuv420p10le");
         assert!(args.iter().any(|arg| arg == "-x265-params"));
         assert!(
-            crate::presets::preset_args(&option.preset).contains("-pix_fmt yuv420p10le"),
-            "TUI 预设参数预览也应包含自定义参数"
+            preset_args(&option.preset).contains("-pix_fmt yuv420p10le"),
+            "预设参数预览也应包含自定义参数"
         );
     }
 

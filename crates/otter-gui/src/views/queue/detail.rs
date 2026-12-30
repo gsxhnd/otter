@@ -3,8 +3,8 @@ use crate::i18n::{Lang, tr};
 use crate::model::{LogLevelExt, StatusExt};
 use crate::tf;
 use cpui::{IconName, Ui};
-use otter_core::command::format_command;
 use otter_core::model::{LogLevel, LogLine, Status, Task};
+use otter_ffmpeg::command::format_command;
 
 use super::subtask;
 use std::path::Path;

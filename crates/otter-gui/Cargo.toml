@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 otter-core = { workspace = true }
+otter-ffmpeg = { workspace = true }
 cpui = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

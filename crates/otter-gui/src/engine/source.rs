@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use otter_core::media;
+use otter_ffmpeg::media;
 
 /// 勾选文件时只检查这份清单，避免重新扫描把未勾选的文件带进批次。
 pub(super) fn task_inputs<'a>(

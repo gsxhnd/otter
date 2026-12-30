@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::model::Preset;
+use otter_ffmpeg::Preset;
 
 pub fn load_legacy_presets(path: &Path) -> Result<Vec<Preset>, String> {
     let text = match std::fs::read_to_string(path) {

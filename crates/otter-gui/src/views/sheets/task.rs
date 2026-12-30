@@ -25,7 +25,7 @@ pub fn new_task_form(
     lang: Lang,
     draft: &mut TaskDraft,
     workspace_dir: &Path,
-    presets: &[otter_core::model::Preset],
+    presets: &[otter_ffmpeg::Preset],
     mode: SubmitMode,
 ) -> FormAction {
     if let Some(paths) = ui.file_dialog_result(SOURCE_FOLDER_DIALOG)
@@ -217,7 +217,7 @@ fn task_options(
     lang: Lang,
     draft: &mut TaskDraft,
     workspace_dir: &Path,
-    presets: &[otter_core::model::Preset],
+    presets: &[otter_ffmpeg::Preset],
 ) {
     let t = ui.theme();
     ui.column().w_fill().gap(14).children(|ui| {
@@ -518,8 +518,9 @@ fn font_list(ui: &mut Ui<'_>, lang: Lang, draft: &TaskDraft) {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.to_string_lossy().into_owned());
-            let size =
-                otter_core::media::format_size(std::fs::metadata(path).ok().map(|meta| meta.len()));
+            let size = otter_ffmpeg::media::format_size(
+                std::fs::metadata(path).ok().map(|meta| meta.len()),
+            );
             ui.row().w_fill().gap(8).items_center().children(|ui| {
                 ui.icon(IconName::FileFont)
                     .size(13)

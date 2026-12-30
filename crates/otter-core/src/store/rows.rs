@@ -2,13 +2,14 @@
 //!
 //! 只有本身是列表或随版本演进的字段保留 JSON 文本列：
 //! - `tasks.command`、`task_jobs.argv`：ffmpeg 参数列表；
-//! - `tasks.task_form`：GUI / TUI 表单快照，结构跟随界面版本。
+//! - `tasks.task_form`：GUI 表单快照，结构跟随界面版本。
 
 use std::collections::HashMap;
 
 use sea_orm::{ConnectionTrait, DbBackend, DbErr, Statement, Value};
 
-use crate::model::{Attempt, LogLevel, LogLine, Preset, Status, Subtask, Task};
+use crate::model::{Attempt, LogLevel, LogLine, Status, Subtask, Task};
+use otter_ffmpeg::Preset;
 
 use super::schema::TASK_SCOPE;
 

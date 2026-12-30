@@ -4,7 +4,7 @@ use crate::i18n::{Lang, tr};
 use crate::model::{FileEntry, stream_kind_icon, stream_kind_label};
 use crate::tf;
 use cpui::{IconName, Sizing, Style, Ui};
-use otter_core::media::{MediaInfo, StreamKind, format_bitrate, format_size};
+use otter_ffmpeg::media::{MediaInfo, StreamKind, format_bitrate, format_size};
 
 pub(super) fn info_panel(ui: &mut Ui<'_>, lang: Lang, file: Option<&FileEntry>, engine: &Engine) {
     let t = ui.theme();

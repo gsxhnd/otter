@@ -199,7 +199,9 @@ impl Task {
         }
         for index in self.outputs.len()..self.commands.len() {
             let output = self.commands[index]
-                .get(crate::command::output_arg_index(&self.commands[index]))
+                .get(otter_ffmpeg::command::output_arg_index(
+                    &self.commands[index],
+                ))
                 .cloned()
                 .unwrap_or_else(|| self.output.clone());
             self.outputs.push(output);

@@ -5,7 +5,8 @@
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, TransactionTrait};
 
-use crate::model::{Preset, PresetList, Task};
+use crate::model::Task;
+use otter_ffmpeg::{Preset, PresetList};
 
 use super::rows::{push_warning, write_presets, write_task};
 use super::schema::{CREATE_ALL, SCHEMA_VERSION};

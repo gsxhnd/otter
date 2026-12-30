@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use crate::command::{PlannedJob, finish_plan, input_paths};
 use crate::model::{LogLevel, Status, Subtask, Task};
+use otter_ffmpeg::command::{PlannedJob, finish_plan, input_paths};
 
 pub mod subtitle;
 mod video;
@@ -69,9 +69,9 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::command::build_track_job;
-    use crate::media::{StreamInfo, StreamKind};
     use crate::test_support::temp_dir;
+    use otter_ffmpeg::command::{build_track_job, output_arg_index};
+    use otter_ffmpeg::media::{StreamInfo, StreamKind};
 
     #[test]
     fn duplicate_attachment_outputs_update_both_snapshot_and_command() {
@@ -91,7 +91,7 @@ mod tests {
         assert!(task.outputs[0].ends_with("video.t2.ttf"));
         assert!(task.outputs[1].ends_with("video.t2-2.ttf"));
         for (argv, output) in task.commands.iter().zip(&task.outputs) {
-            assert_eq!(&argv[crate::command::output_arg_index(argv)], output);
+            assert_eq!(&argv[output_arg_index(argv)], output);
             assert_eq!(argv.last().unwrap(), "-");
         }
         assert_eq!(task.command, task.commands[0]);

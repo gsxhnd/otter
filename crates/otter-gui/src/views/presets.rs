@@ -1,8 +1,8 @@
 //! 转码预设页：固定列表与操作栏，右侧滚动编辑。
 
 use cpui::{CursorIcon, IconName, Style, Ui};
-use otter_core::command::parse_advance;
-use otter_core::model::Preset;
+use otter_ffmpeg::Preset;
+use otter_ffmpeg::command::parse_advance;
 
 use crate::app::Shell;
 use crate::components::{divider, ghost_icon, search_input, section_label};

@@ -1,45 +1,14 @@
-#![cfg_attr(
-    all(windows, not(feature = "tui"), not(debug_assertions)),
-    windows_subsystem = "windows"
-)]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::error::Error;
 
-fn print_help() {
-    let tui = if cfg!(feature = "tui") {
-        "  otter --tui    启动终端 TUI\n"
-    } else {
-        ""
-    };
-    println!(
-        "otter {}\n\n用法:\n  otter          启动桌面 GUI（默认）\n  otter --gui    启动桌面 GUI\n{tui}  otter --help   显示帮助\n  otter --version 显示版本\n\n数据文件: {}（SQLite / SeaORM）",
-        env!("CARGO_PKG_VERSION"),
-        otter_core::store::default_data_dir()
-            .join(otter_core::DB_FILE)
-            .display()
-    );
-}
-
 fn main() -> Result<(), Box<dyn Error>> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        None | Some("--gui") | Some("gui") => {
-            otter_gui::run().map_err(|error| Box::new(error) as Box<dyn Error>)
-        }
-        #[cfg(feature = "tui")]
-        Some("--tui") | Some("tui") => otter_tui::run(),
-        Some("--help") | Some("-h") => {
-            print_help();
-            Ok(())
-        }
-        Some("--version") | Some("-V") => {
-            println!("otter {}", env!("CARGO_PKG_VERSION"));
-            Ok(())
-        }
-        Some(other) => {
-            eprintln!("未知参数: {other}\n");
-            print_help();
-            std::process::exit(2);
-        }
+    if matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("--version") | Some("-V")
+    ) {
+        println!("otter {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
     }
+    otter_gui::run().map_err(|error| Box::new(error) as Box<dyn Error>)
 }

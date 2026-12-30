@@ -8,14 +8,9 @@ publish = false
 name = "otter"
 path = "src/main.rs"
 
-[features]
-default = ["tui"]
-tui = ["dep:otter-tui"]
-
 [dependencies]
 otter-core = { workspace = true }
 otter-gui = { workspace = true }
-otter-tui = { workspace = true, optional = true }
 
 [package.metadata.packager]
 product-name = "Otter"

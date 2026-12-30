@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use cpui::{App, Context, Offscreen, Theme, Ui, Window};
-use otter_core::media;
 use otter_core::model::{Attempt, LogLevel, LogLine, Status};
 use otter_core::store::Store;
+use otter_ffmpeg::media;
 
 use crate::app::{EXTRACT_TASK, NEW_TASK, SHORTCUTS, Shell, empty_subtitle_group, settings_window};
 use crate::engine::Engine;

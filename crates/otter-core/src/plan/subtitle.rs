@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::model::SubtitleGroup;
+use otter_ffmpeg::model::SubtitleGroup;
 
 pub struct SubtitlePattern {
     pub suffix: String,

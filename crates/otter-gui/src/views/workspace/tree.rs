@@ -1,5 +1,5 @@
 use crate::model::FileEntry;
-use otter_core::media::DirListing;
+use otter_ffmpeg::media::DirListing;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 

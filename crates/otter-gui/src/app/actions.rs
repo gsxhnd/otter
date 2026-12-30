@@ -1,4 +1,5 @@
-use otter_core::model::{Preset, Status};
+use otter_core::model::Status;
+use otter_ffmpeg::Preset;
 
 use crate::model::Page;
 

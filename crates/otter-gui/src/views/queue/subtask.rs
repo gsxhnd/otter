@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use cpui::{CursorIcon, IconName, Ui};
-use otter_core::command::input_paths;
 use otter_core::model::{Attempt, Status, Task};
+use otter_ffmpeg::command::input_paths;
 
 use crate::components::{divider, ghost_icon, section_label};
 use crate::i18n::{Lang, tr};

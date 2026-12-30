@@ -1,12 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use otter_core::command::{BatchTarget, PlannedJob, build_extract_command};
-use otter_core::model::{
-    ExtractOption, LogLevel, Preset, Status, SubtitleGroup, Task, VideoBatchOption,
-};
+use otter_core::model::{LogLevel, Status, Task};
 use otter_core::plan::subtitle::SubtitlePattern;
 use otter_core::plan::{TaskPlan, VideoBatch};
+use otter_ffmpeg::command::{BatchTarget, PlannedJob, build_extract_command};
+use otter_ffmpeg::model::{ExtractOption, Preset, SubtitleGroup, VideoBatchOption};
 
 use super::Engine;
 use super::source::{expand_home, extract_output, task_inputs, task_output};

@@ -6,7 +6,7 @@ use crate::model::FileEntry;
 use crate::settings::selected_fill;
 use crate::tf;
 use cpui::{Align, IconName, Input, Shortcut, Style, Ui};
-use otter_core::media::{DirListing, MediaInfo, format_size};
+use otter_ffmpeg::media::{DirListing, MediaInfo, format_size};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 

@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::command::{BatchTarget, PlannedJob, main_job};
-use crate::media;
-use crate::model::VideoBatchOption;
+use otter_ffmpeg::command::{BatchTarget, PlannedJob, main_job};
+use otter_ffmpeg::media;
+use otter_ffmpeg::model::VideoBatchOption;
 
 use super::subtitle::{
     SubtitleLookup, SubtitlePattern, resolve_subtitles_for_video, subtitle_lookups,
@@ -66,9 +66,9 @@ impl VideoBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::input_paths;
-    use crate::model::{Preset, SubtitleGroup};
     use crate::test_support::temp_dir;
+    use otter_ffmpeg::command::input_paths;
+    use otter_ffmpeg::model::{Preset, SubtitleGroup};
 
     #[test]
     fn fixed_subtitles_persist_but_matches_are_local_to_each_video() {

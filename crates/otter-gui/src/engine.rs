@@ -16,11 +16,12 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use execution::ActiveRun;
-use otter_core::media::{DirListing, MediaInfo};
-use otter_core::model::{Preset, Task};
+use otter_core::model::Task;
 use otter_core::presets::builtin_presets;
-use otter_core::queue::QueueEvent;
 use otter_core::store::Store;
+use otter_ffmpeg::Preset;
+use otter_ffmpeg::media::{DirListing, MediaInfo};
+use otter_ffmpeg::queue::QueueEvent;
 
 /// 一次探测请求的结果。
 pub struct ProbeResult {

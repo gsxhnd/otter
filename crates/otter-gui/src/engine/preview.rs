@@ -72,7 +72,7 @@ impl FramePreview {
 }
 
 fn read_frame(path: &Path, seek: f64) -> Option<Bitmap> {
-    let output = otter_core::media::media_command("ffmpeg")
+    let output = otter_ffmpeg::media::media_command("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", &format!("{seek:.3}"),
             "-threads", "1", "-i"])
         .arg(path)

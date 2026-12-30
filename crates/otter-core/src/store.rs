@@ -7,7 +7,8 @@ use sea_orm::{
 };
 use tokio::runtime::Runtime;
 
-use crate::model::{Preset, Task};
+use crate::model::Task;
+use otter_ffmpeg::Preset;
 
 pub const DB_FILE: &str = "otter.db";
 
@@ -73,7 +74,7 @@ const PRAGMAS: &[&str] = &[
 
 /// SeaORM（SQLite 驱动）的同步包装层。
 ///
-/// TUI 是同步事件循环，这里用一个专用 tokio runtime 把 SeaORM 的异步 API
+/// GUI 通过同步接口访问存储，这里用一个专用 tokio runtime 把 SeaORM 的异步 API
 /// 阻塞成同步调用；业务代码因此不需要感知 async。
 ///
 /// 表结构见 `schema`：任务、子任务、尝试、日志、预设各一张表，
@@ -275,8 +276,9 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Attempt, LogLevel, LogLine, PresetList, Status, Subtask};
+    use crate::model::{Attempt, LogLevel, LogLine, Status, Subtask};
     use crate::test_support::temp_dir;
+    use otter_ffmpeg::PresetList;
 
     fn sample_task(id: &str) -> Task {
         let mut task = Task::new(id, "测试任务", "测试队列");

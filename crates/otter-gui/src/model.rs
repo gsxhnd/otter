@@ -6,8 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use cpui::{Color, IconName, Theme};
-use otter_core::media::StreamKind as CoreStreamKind;
-use otter_core::model::{LogLevel as CoreLogLevel, Preset};
+use otter_core::model::LogLevel as CoreLogLevel;
+use otter_ffmpeg::Preset;
+use otter_ffmpeg::media::StreamKind as CoreStreamKind;
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::{Lang, tr};
@@ -178,7 +179,7 @@ pub fn preset_tags(lang: Lang, preset: &Preset) -> String {
     )
 }
 
-pub use otter_core::presets::{preset_args as preset_summary, preset_uses_crf};
+pub use otter_ffmpeg::{preset_args as preset_summary, preset_uses_crf};
 
 // ---- 工作区文件 ----
 
@@ -388,7 +389,7 @@ impl TaskDraft {
         if self.fonts_dir.trim().is_empty() {
             return;
         }
-        match otter_core::media::scan_fonts(&dir) {
+        match otter_ffmpeg::media::scan_fonts(&dir) {
             Ok(files) => self.font_files = files,
             Err(error) => self.fonts_error = error.to_string(),
         }
@@ -434,7 +435,7 @@ pub struct TaskFormSnapshot {
     pub overwrite: bool,
 }
 
-/// 写进 `Task.task_form` 的 GUI 快照；与 TUI 的 `{"draft": …}` 快照互不干扰。
+/// 写进 `Task.task_form` 的 GUI 快照；与历史旧版的 `{"draft": …}` 快照互不干扰。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FormSnapshot {
@@ -532,7 +533,7 @@ mod tests {
     }
 
     #[test]
-    fn extract_form_snapshot_round_trips_and_ignores_tui_snapshots() {
+    fn extract_form_snapshot_round_trips_and_ignores_legacy_snapshots() {
         let mut draft = ExtractDraft::new("/videos/a.mkv");
         draft.audio = false;
         draft.overwrite = true;
@@ -543,9 +544,9 @@ mod tests {
         assert_eq!(restored.source, draft.source);
         assert!(restored.video && !restored.audio && restored.subtitle && restored.overwrite);
 
-        // TUI 写下的快照不是 GUI 快照，修改任务不能误读。
-        let tui = serde_json::json!({ "draft": { "source": "/videos" }, "preset": "x264" });
-        assert!(FormSnapshot::from_task_form(&tui).is_none());
+        // 旧版界面写下的快照不是 GUI 快照，修改任务不能误读。
+        let legacy = serde_json::json!({ "draft": { "source": "/videos" }, "preset": "x264" });
+        assert!(FormSnapshot::from_task_form(&legacy).is_none());
         assert!(FormSnapshot::from_task_form(&serde_json::json!({ "gui": 1 })).is_none());
     }
 }

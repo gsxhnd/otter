@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
-use otter_core::media::format_elapsed;
 use otter_core::model::{Attempt, LogLevel, Status, Task};
-use otter_core::queue::{self, QueueEvent, QueueJob, RunHandle};
+use otter_ffmpeg::media::format_elapsed;
+use otter_ffmpeg::queue::{self, QueueEvent, RunHandle};
 
 use super::Engine;
 
@@ -252,7 +252,7 @@ impl Engine {
                         .iter()
                         .take_while(|arg| arg.as_str() != "-i")
                         .any(|arg| arg == "-y");
-                QueueJob::for_task_item(task, item, overwrite)
+                otter_core::queue::job_for_task_item(task, item, overwrite)
             })
             .collect::<Result<_, _>>()?;
         if jobs.is_empty() {

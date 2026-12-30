@@ -1,4 +1,4 @@
-/// 把 argv 重新排版成一行可读的命令，用于 TUI 展示。
+/// 把 argv 重新排版成一行可读的命令，用于界面展示。
 /// 这只做展示，不会被 shell 执行；需要执行时直接使用 build_command 返回的 argv。
 pub fn format_command(args: &[String]) -> String {
     args.iter()

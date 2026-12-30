@@ -10,8 +10,8 @@ use crate::i18n::tr;
 use cpui::{IconName, Ui};
 use detail::{DetailAction, queue_detail};
 use list::{QueueRowAction, empty_queue, queue_filters, queue_list, visible_tasks};
-use otter_core::command::format_command;
 use otter_core::model::Task;
+use otter_ffmpeg::command::format_command;
 use std::path::Path;
 
 impl Shell {

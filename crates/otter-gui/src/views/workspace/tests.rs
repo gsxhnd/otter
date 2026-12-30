@@ -1,8 +1,8 @@
 use std::fs;
 
 use cpui::{Context, Offscreen, Shortcut};
-use otter_core::media::MediaInfo;
 use otter_core::store::Store;
+use otter_ffmpeg::media::MediaInfo;
 
 use crate::app::Shell;
 use crate::engine::Engine;
