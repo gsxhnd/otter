@@ -26,7 +26,7 @@
 ```text
 crates/
   otter-ffmpeg/      ffmpeg/ffprobe 封装：媒体探测、参数构建、进程执行与输出提交
-  otter-core/        业务核心：任务快照、规划、内置预设与 SQLite 存储
+  otter-core/        业务核心：任务快照、规划、内置预设与 JSON 文件存储
   otter-gui/         CPUI 桌面界面：app/ 处理交互，engine/ 管理工作区和执行，views/ 渲染
   otter/             可执行入口：启动桌面 GUI
 ```
@@ -51,10 +51,13 @@ cargo build --release -p otter
 
 数据目录默认是 `~/.config/dev.newma.otter/`，可用 `OTTER_DATA_DIR` 覆盖：
 
-- `otter.db`：SQLite，通过 SeaORM 访问；保存任务、任务快照、自定义预设和元数据。
+- `meta.json`：键值元数据。
+- `presets.json`：转码预设列表。
+- `tasks/<任务 id>.json`：每个任务一个文件，`tasks/index.json` 记录任务顺序。
 - `shell.conf`：GUI 设置。
-- 首次打开且数据库里没有预设记录时写入内置预设；之后以数据库为准。数据目录下的旧版 `presets/advance_presets.json` 会在初始化时导入一次。
-- 旧 Go 版的 bbolt 数据库不会自动转换。
+- 首次打开且还没有预设记录时写入内置预设；之后以文件为准。数据目录下的旧版 `presets/advance_presets.json` 会在初始化时导入一次。
+- 所有写入使用同目录临时文件 + 原子替换；单个任务文件损坏时跳过并提示。
+- 旧版本的 `otter.db`（SQLite）不会读取或迁移。
 
 ## 测试
 

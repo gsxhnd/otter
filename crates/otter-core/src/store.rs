@@ -1,16 +1,19 @@
+use std::collections::{BTreeMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use sea_orm::{
-    ConnectionTrait, Database, DatabaseConnection, DbBackend, DbErr, Statement, TransactionTrait,
-    Value,
-};
-use tokio::runtime::Runtime;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::model::Task;
 use otter_ffmpeg::Preset;
 
-pub const DB_FILE: &str = "otter.db";
+const META_FILE: &str = "meta.json";
+const PRESETS_FILE: &str = "presets.json";
+const TASKS_DIR: &str = "tasks";
+const TASK_INDEX_FILE: &str = "index.json";
 
 /// 默认数据目录：优先 `OTTER_DATA_DIR`，否则用户目录下的 `.config/dev.newma.otter`（多平台统一）。
 /// 数据库、shell 配置等程序产出文件都放这里。
@@ -29,8 +32,6 @@ fn home_config_dir() -> PathBuf {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    #[error("数据库错误: {0}")]
-    Db(#[from] DbErr),
     #[error("IO 错误: {0}")]
     Io(#[from] std::io::Error),
     #[error("无法创建数据目录 {}: {source}", path.display())]
@@ -41,102 +42,47 @@ pub enum StoreError {
     },
     #[error("JSON 编解码错误: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("无法创建异步运行时: {0}")]
-    Runtime(String),
 }
 
 mod legacy;
-mod migrate;
-mod rows;
-mod schema;
 
 pub use legacy::load_legacy_presets;
 
-fn sqlite_url(path: &Path) -> String {
-    let raw = path.to_string_lossy().replace('\\', "/");
-    let encoded = raw
-        .replace('%', "%25")
-        .replace('?', "%3F")
-        .replace('#', "%23")
-        .replace(' ', "%20");
-    format!("sqlite://{encoded}?mode=rwc")
-}
-
-/// 打开数据库时执行的连接级设置。
+/// 基于 JSON 文件的本地存储。
 ///
-/// `foreign_keys` 让删除任务时级联清掉子表；WAL 让频繁保存进度时不阻塞读取。
-const PRAGMAS: &[&str] = &[
-    "PRAGMA foreign_keys = ON",
-    "PRAGMA journal_mode = WAL",
-    "PRAGMA synchronous = NORMAL",
-    "PRAGMA busy_timeout = 5000",
-];
-
-/// SeaORM（SQLite 驱动）的同步包装层。
+/// 数据目录结构：
+/// - `meta.json`：键值元数据；
+/// - `presets.json`：预设列表；
+/// - `tasks/<id>.json`：每个任务一个文件，`tasks/index.json` 记录任务顺序。
 ///
-/// GUI 通过同步接口访问存储，这里用一个专用 tokio runtime 把 SeaORM 的异步 API
-/// 阻塞成同步调用；业务代码因此不需要感知 async。
-///
-/// 表结构见 `schema`：任务、子任务、尝试、日志、预设各一张表，
-/// 旧 KV 库在打开时由 `migrate` 自动搬迁。
+/// 所有写入先写同目录临时文件再原子替换，避免中途失败留下半截文件。
 pub struct Store {
-    rt: Runtime,
-    db: DatabaseConnection,
-    path: PathBuf,
+    dir: PathBuf,
     warnings: Mutex<Vec<String>>,
 }
 
 impl Store {
-    /// 打开指定路径的 SQLite 数据库文件（不存在时自动创建）。
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
-        let path = path.as_ref().to_path_buf();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|source| StoreError::CreateDir {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-        }
-        let absolute = if path.is_absolute() {
-            path.clone()
-        } else {
-            std::env::current_dir()?.join(&path)
-        };
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|e| StoreError::Runtime(e.to_string()))?;
-        let (db, warnings) = rt.block_on(async {
-            let db = Database::connect(sqlite_url(&absolute)).await?;
-            for pragma in PRAGMAS {
-                db.execute_unprepared(pragma).await?;
-            }
-            let warnings = migrate::prepare(&db).await?;
-            Ok::<_, DbErr>((db, warnings))
-        })?;
-        Ok(Self {
-            rt,
-            db,
-            path,
-            warnings: Mutex::new(warnings),
-        })
-    }
-
-    /// 在指定数据目录下打开 otter.db；默认目录见 default_data_dir()。
+    /// 打开指定数据目录（不存在时自动创建）。
     pub fn open_dir(dir: impl AsRef<Path>) -> Result<Self, StoreError> {
-        Self::open(dir.as_ref().join(DB_FILE))
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// 显式关闭数据库并释放文件锁，之后同一路径可以再次打开。
-    pub fn close(&self) -> Result<(), StoreError> {
-        self.rt.block_on(async {
-            self.db.close_by_ref().await?;
-            Ok(())
+        let dir = dir.as_ref().to_path_buf();
+        for path in [dir.clone(), dir.join(TASKS_DIR)] {
+            std::fs::create_dir_all(&path)
+                .map_err(|source| StoreError::CreateDir { path, source })?;
+        }
+        Ok(Self {
+            dir,
+            warnings: Mutex::new(Vec::new()),
         })
+    }
+
+    /// 数据目录路径。
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// 保留接口：JSON 存储没有需要显式释放的句柄。
+    pub fn close(&self) -> Result<(), StoreError> {
+        Ok(())
     }
 
     /// 打开和读取时记录的问题（损坏记录、旧预设导入失败等），同一提示只记录一次。
@@ -149,69 +95,114 @@ impl Store {
 
     fn add_warning(&self, message: impl Into<String>) {
         let message = message.into();
-        if let Ok(mut guard) = self.warnings.lock() {
-            rows::push_warning(&mut guard, message);
+        if let Ok(mut guard) = self.warnings.lock()
+            && !guard.contains(&message)
+        {
+            guard.push(message);
         }
     }
 
-    fn merge_warnings(&self, found: Vec<String>) {
-        for message in found {
-            self.add_warning(message);
+    fn read_json_or_default<T: DeserializeOwned + Default>(
+        &self,
+        path: &Path,
+        label: &str,
+    ) -> Result<T, StoreError> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => match serde_json::from_str::<T>(&text) {
+                Ok(value) => Ok(value),
+                Err(error) => {
+                    self.add_warning(format!("{label}损坏，已忽略: {error}"));
+                    Ok(T::default())
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+            Err(error) => Err(error.into()),
         }
     }
 
     pub fn save_task(&self, task_data: &Task) -> Result<(), StoreError> {
-        self.rt.block_on(async {
-            let tx = self.db.begin().await?;
-            rows::write_task(&tx, task_data).await?;
-            tx.commit().await?;
-            Ok::<(), DbErr>(())
-        })?;
+        let tasks_dir = self.dir.join(TASKS_DIR);
+        write_json_atomic(&tasks_dir.join(task_file_name(&task_data.id)), task_data)?;
+        let mut index = self.read_task_index()?;
+        if !index.iter().any(|id| id == &task_data.id) {
+            index.push(task_data.id.clone());
+            write_json_atomic(&tasks_dir.join(TASK_INDEX_FILE), &index)?;
+        }
         Ok(())
     }
 
     pub fn list_tasks(&self) -> Result<Vec<Task>, StoreError> {
-        let (tasks, warnings) = self.rt.block_on(async {
-            let mut warnings = Vec::new();
-            let tasks = rows::read_tasks(&self.db, &mut warnings).await?;
-            Ok::<_, DbErr>((tasks, warnings))
-        })?;
-        self.merge_warnings(warnings);
-        Ok(tasks)
+        let tasks_dir = self.dir.join(TASKS_DIR);
+        let mut found: BTreeMap<String, Task> = BTreeMap::new();
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(&tasks_dir)?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| is_task_file(path))
+            .collect();
+        paths.sort();
+        for path in paths {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => match serde_json::from_str::<Task>(&text) {
+                    Ok(task) => {
+                        found.insert(task.id.clone(), task);
+                    }
+                    Err(error) => {
+                        self.add_warning(format!("损坏任务记录 {}: {error}", path.display()));
+                    }
+                },
+                Err(error) => {
+                    self.add_warning(format!("无法读取任务记录 {}: {error}", path.display()));
+                }
+            }
+        }
+        let index = self.read_task_index()?;
+        let mut ordered = Vec::with_capacity(found.len());
+        let mut seen = HashSet::new();
+        for id in index.iter().chain(found.keys()) {
+            if found.contains_key(id) && seen.insert(id.clone()) {
+                ordered.push(id.clone());
+            }
+        }
+        if ordered != index {
+            // 索引缺失或包含已删除的任务时顺手修复；失败不影响本次读取。
+            let _ = write_json_atomic(&tasks_dir.join(TASK_INDEX_FILE), &ordered);
+        }
+        Ok(ordered
+            .into_iter()
+            .filter_map(|id| found.remove(&id))
+            .collect())
     }
 
     pub fn delete_task(&self, id: &str) -> Result<(), StoreError> {
-        self.rt.block_on(async {
-            self.db
-                .execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Sqlite,
-                    "DELETE FROM tasks WHERE id = ?",
-                    [Value::from(id.to_string())],
-                ))
-                .await?;
-            Ok::<(), DbErr>(())
-        })?;
+        let tasks_dir = self.dir.join(TASKS_DIR);
+        match std::fs::remove_file(tasks_dir.join(task_file_name(id))) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        let mut index = self.read_task_index()?;
+        if index.iter().any(|item| item == id) {
+            index.retain(|item| item != id);
+            write_json_atomic(&tasks_dir.join(TASK_INDEX_FILE), &index)?;
+        }
         Ok(())
+    }
+
+    fn read_task_index(&self) -> Result<Vec<String>, StoreError> {
+        self.read_json_or_default(&self.dir.join(TASKS_DIR).join(TASK_INDEX_FILE), "任务索引")
     }
 
     pub fn save_presets(&self, presets: &[Preset]) -> Result<(), StoreError> {
-        self.rt.block_on(async {
-            let tx = self.db.begin().await?;
-            rows::write_presets(&tx, presets).await?;
-            Self::set_meta_on(&tx, "presetsSaved", "1").await?;
-            tx.commit().await?;
-            Ok::<(), DbErr>(())
-        })?;
-        Ok(())
+        write_json_atomic(&self.dir.join(PRESETS_FILE), &presets)?;
+        self.set_meta("presetsSaved", "1")
     }
 
     pub fn load_presets(&self) -> Result<Vec<Preset>, StoreError> {
-        let presets = self.rt.block_on(rows::read_presets(&self.db))?;
-        Ok(presets)
+        self.read_json_or_default(&self.dir.join(PRESETS_FILE), "预设文件")
     }
 
     /// 首次启动时的预设准备：
-    /// - 库里已经有预设记录（包括用户主动清空）：保持原样；
+    /// - 已经有预设记录（包括用户主动清空）：保持原样；
     /// - 否则尝试导入 presets/advance_presets.json；
     /// - 旧文件不存在或为空：写入内置预设；
     /// - 旧文件损坏：记录警告并改用内置预设。
@@ -243,42 +234,83 @@ impl Store {
     }
 
     pub fn set_meta(&self, key: &str, value: &str) -> Result<(), StoreError> {
-        self.rt.block_on(Self::set_meta_on(&self.db, key, value))?;
-        Ok(())
-    }
-
-    async fn set_meta_on<C: ConnectionTrait>(db: &C, key: &str, value: &str) -> Result<(), DbErr> {
-        db.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "INSERT INTO meta (name, value) VALUES (?, ?)
-             ON CONFLICT(name) DO UPDATE SET value = excluded.value",
-            [Value::from(key.to_string()), Value::from(value.to_string())],
-        ))
-        .await?;
-        Ok(())
+        let mut meta: BTreeMap<String, String> =
+            self.read_json_or_default(&self.dir.join(META_FILE), "元数据文件")?;
+        meta.insert(key.to_owned(), value.to_owned());
+        write_json_atomic(&self.dir.join(META_FILE), &meta)
     }
 
     pub fn get_meta(&self, key: &str) -> Result<Option<String>, StoreError> {
-        let row = self.rt.block_on(async {
-            self.db
-                .query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Sqlite,
-                    "SELECT value FROM meta WHERE name = ?",
-                    [Value::from(key.to_string())],
-                ))
-                .await
-        })?;
-        Ok(row
-            .map(|row| row.try_get::<String>("", "value"))
-            .transpose()?)
+        let meta: BTreeMap<String, String> =
+            self.read_json_or_default(&self.dir.join(META_FILE), "元数据文件")?;
+        Ok(meta.get(key).cloned())
     }
 }
+
+static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), StoreError> {
+    let bytes = serde_json::to_vec_pretty(value)?;
+    write_bytes_atomic(path, &bytes)
+}
+
+fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|source| StoreError::CreateDir {
+        path: parent.to_path_buf(),
+        source,
+    })?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let temp = parent.join(format!(
+        ".{name}.tmp-{}-{}",
+        std::process::id(),
+        NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp, path)
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+/// 任务 id 只允许字母、数字、`-`、`_` 直接作为文件名，其余字节按 `%XX` 转义。
+fn task_file_name(id: &str) -> String {
+    let mut name = String::new();
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_') {
+            name.push(byte as char);
+        } else {
+            name.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    if name.is_empty() {
+        name.push_str("%00");
+    }
+    format!("{name}.json")
+}
+
+fn is_task_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    !name.starts_with('.')
+        && name != TASK_INDEX_FILE
+        && path.extension().is_some_and(|ext| ext == "json")
+        && path.is_file()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{Attempt, LogLevel, LogLine, Status, Subtask};
     use crate::test_support::temp_dir;
-    use otter_ffmpeg::PresetList;
 
     fn sample_task(id: &str) -> Task {
         let mut task = Task::new(id, "测试任务", "测试队列");
@@ -302,79 +334,11 @@ mod tests {
         task
     }
 
-    /// 用旧的 KV 结构（id + payload）造一个库，用来验证迁移。
-    fn legacy_database(path: &Path, tasks: &[(&str, &str)], presets: Option<&str>) {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        rt.block_on(async {
-            let db = Database::connect(sqlite_url(path)).await.unwrap();
-            db.execute_unprepared(
-                "CREATE TABLE tasks (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)",
-            )
-            .await
-            .unwrap();
-            db.execute_unprepared(
-                "CREATE TABLE presets (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)",
-            )
-            .await
-            .unwrap();
-            db.execute_unprepared(
-                "CREATE TABLE meta (name TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
-            )
-            .await
-            .unwrap();
-            for (id, payload) in tasks {
-                db.execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Sqlite,
-                    "INSERT INTO tasks (id, payload) VALUES (?, ?)",
-                    [
-                        Value::from((*id).to_string()),
-                        Value::from((*payload).to_string()),
-                    ],
-                ))
-                .await
-                .unwrap();
-            }
-            if let Some(payload) = presets {
-                db.execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Sqlite,
-                    "INSERT INTO presets (id, payload) VALUES (?, ?)",
-                    [
-                        Value::from("list".to_string()),
-                        Value::from(payload.to_string()),
-                    ],
-                ))
-                .await
-                .unwrap();
-            }
-            db.close_by_ref().await.unwrap();
-        });
-    }
-
-    fn table_names(store: &Store) -> Vec<String> {
-        store.rt.block_on(async {
-            let rows = store
-                .db
-                .query_all_raw(Statement::from_string(
-                    DbBackend::Sqlite,
-                    "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
-                ))
-                .await
-                .unwrap();
-            rows.into_iter()
-                .map(|row| row.try_get::<String>("", "name").unwrap())
-                .collect()
-        })
-    }
-
     #[test]
     fn tasks_round_trip_and_persist_across_reopen() {
         let dir = temp_dir("tasks");
-        let path = dir.join(DB_FILE);
         {
-            let store = Store::open(&path).unwrap();
+            let store = Store::open_dir(&dir).unwrap();
             store.save_task(&sample_task("task-1")).unwrap();
             store.save_task(&sample_task("task-2")).unwrap();
             let tasks = store.list_tasks().unwrap();
@@ -385,12 +349,40 @@ mod tests {
             store.close().unwrap();
         }
         {
-            let store = Store::open(&path).unwrap();
+            let store = Store::open_dir(&dir).unwrap();
             let tasks = store.list_tasks().unwrap();
             assert_eq!(tasks.len(), 1);
             assert_eq!(tasks[0].id, "task-2");
             assert_eq!(tasks[0], sample_task("task-2"));
+            assert!(dir.join("tasks").join("task-2.json").is_file());
+            assert!(!dir.join("tasks").join("task-1.json").exists());
         }
+    }
+
+    #[test]
+    fn updating_a_task_keeps_its_position() {
+        let dir = temp_dir("order");
+        let store = Store::open_dir(&dir).unwrap();
+        store.save_task(&sample_task("task-1")).unwrap();
+        store.save_task(&sample_task("task-2")).unwrap();
+        let mut first = sample_task("task-1");
+        first.title = "改过的标题".into();
+        store.save_task(&first).unwrap();
+        let tasks = store.list_tasks().unwrap();
+        assert_eq!(
+            tasks
+                .iter()
+                .map(|task| task.id.as_str())
+                .collect::<Vec<_>>(),
+            ["task-1", "task-2"]
+        );
+        assert_eq!(tasks[0].title, "改过的标题");
+        let index = std::fs::read_to_string(dir.join("tasks").join(TASK_INDEX_FILE)).unwrap();
+        assert_eq!(
+            index.matches("task-").count(),
+            2,
+            "索引不应重复记录同一任务"
+        );
     }
 
     #[test]
@@ -419,44 +411,29 @@ mod tests {
             }],
             Vec::new(),
         ];
-        task.task_form = Some(serde_json::json!({"draft": {"convert": true}}));
+        task.task_form = Some(serde_json::json!({"gui": {"convert": true}}));
         store.save_task(&task).unwrap();
 
         let loaded = store.list_tasks().unwrap();
-        assert_eq!(loaded.len(), 1);
-        assert_eq!(loaded[0].attempts[0], task.attempts[0]);
+        assert_eq!(loaded, [task.clone()]);
         assert_eq!(loaded[0].attempts[0][0].logs[0].text, "ffmpeg 退出码 1");
-        // 末尾的空尝试列表不写库，读回来等于没有记录。
-        assert_eq!(loaded[0].attempts.len(), 1);
-        let mut expected = task.clone();
-        expected.attempts.truncate(1);
-        assert_eq!(loaded[0], expected);
 
         store.delete_task("task-children").unwrap();
-        let left = store.rt.block_on(async {
-            let rows = store
-                .db
-                .query_all_raw(Statement::from_string(
-                    DbBackend::Sqlite,
-                    "SELECT (SELECT COUNT(*) FROM task_jobs) AS jobs,
-                            (SELECT COUNT(*) FROM task_attempts) AS attempts,
-                            (SELECT COUNT(*) FROM task_logs) AS logs",
-                ))
-                .await
-                .unwrap();
-            let row = rows.into_iter().next().unwrap();
-            (
-                row.try_get::<i64>("", "jobs").unwrap(),
-                row.try_get::<i64>("", "attempts").unwrap(),
-                row.try_get::<i64>("", "logs").unwrap(),
-            )
-        });
-        assert_eq!(left, (0, 0, 0), "删除任务应级联清掉子表");
+        let leftovers: Vec<_> = std::fs::read_dir(dir.join("tasks"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name != TASK_INDEX_FILE)
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "删除任务应移除任务文件: {leftovers:?}"
+        );
         store.close().unwrap();
     }
 
     #[test]
-    fn large_task_keeps_order_and_rolls_back_on_a_late_log_error() {
+    fn large_task_round_trips_in_order() {
         let store = Store::open_dir(temp_dir("batch-save")).unwrap();
         let mut task = sample_task("many");
         for i in 1..230 {
@@ -480,22 +457,42 @@ mod tests {
             }],
         ];
         store.save_task(&task).unwrap();
-        let saved = store.list_tasks().unwrap();
-        assert_eq!(saved, [task.clone()]);
+        assert_eq!(store.list_tasks().unwrap(), [task]);
+    }
 
-        // 强制最后一批日志写入失败，主表和先写入的子表都必须回滚。
-        store
-            .rt
-            .block_on(store.db.execute_unprepared(
-                "CREATE TRIGGER fail_log BEFORE INSERT ON task_logs
-             WHEN NEW.scope = -1 AND NEW.position = 499
-             BEGIN SELECT RAISE(ABORT, '测试回滚'); END",
-            ))
-            .unwrap();
-        task.title = "不应写入的新标题".into();
-        task.remove_subtask(0);
-        assert!(store.save_task(&task).is_err());
-        assert_eq!(store.list_tasks().unwrap(), saved);
+    #[test]
+    fn failed_save_cleans_temp_file() {
+        let dir = temp_dir("save-fail");
+        let store = Store::open_dir(&dir).unwrap();
+        // 目标路径被目录占用，原子替换会失败。
+        std::fs::create_dir_all(dir.join("tasks").join("blocked.json")).unwrap();
+        assert!(store.save_task(&sample_task("blocked")).is_err());
+        let leftovers: Vec<_> = std::fs::read_dir(dir.join("tasks"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "写入失败应清理临时文件: {leftovers:?}"
+        );
+    }
+
+    #[test]
+    fn unusual_task_ids_use_safe_file_names() {
+        let dir = temp_dir("task-id");
+        let store = Store::open_dir(&dir).unwrap();
+        let task = sample_task("../evil/id");
+        store.save_task(&task).unwrap();
+        let path = dir.join("tasks").join(task_file_name(&task.id));
+        assert!(path.is_file());
+        let loaded = store.list_tasks().unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0], task);
+        store.delete_task(&task.id).unwrap();
+        assert!(!path.exists());
+        assert!(store.list_tasks().unwrap().is_empty());
     }
 
     #[test]
@@ -524,6 +521,15 @@ mod tests {
         assert!(store.list_tasks().unwrap().is_empty());
         assert!(store.load_presets().unwrap().is_empty());
         store.close().unwrap();
+    }
+
+    #[test]
+    fn existing_sqlite_database_is_ignored() {
+        let dir = temp_dir("ignore-db");
+        std::fs::write(dir.join("otter.db"), b"SQLite format 3\0").unwrap();
+        let store = Store::open_dir(&dir).unwrap();
+        assert!(store.list_tasks().unwrap().is_empty());
+        assert!(store.load_presets().unwrap().is_empty());
     }
 
     #[test]
@@ -608,38 +614,21 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_columns_warn_once_without_dropping_the_task() {
+    fn corrupt_task_files_warn_once_without_dropping_other_tasks() {
         let dir = temp_dir("corrupt");
         let store = Store::open_dir(&dir).unwrap();
         store.save_task(&sample_task("good")).unwrap();
-        store
-            .rt
-            .block_on(async {
-                store
-                    .db
-                    .execute_raw(Statement::from_sql_and_values(
-                        DbBackend::Sqlite,
-                        "INSERT INTO tasks (id, title, queue, status, command)
-                         VALUES (?, ?, ?, ?, ?)",
-                        [
-                            Value::from("broken".to_string()),
-                            Value::from("损坏".to_string()),
-                            Value::from("队列".to_string()),
-                            Value::from("not-a-status".to_string()),
-                            Value::from("{broken".to_string()),
-                        ],
-                    ))
-                    .await?;
-                Ok::<_, DbErr>(())
-            })
-            .unwrap();
+        std::fs::write(dir.join("tasks").join("broken.json"), "{broken").unwrap();
+        std::fs::write(
+            dir.join("tasks").join("partial.json"),
+            r#"{"id":"partial"}"#,
+        )
+        .unwrap();
         let first = store.list_tasks().unwrap();
-        assert_eq!(first.len(), 2);
-        let broken = first.iter().find(|task| task.id == "broken").unwrap();
-        assert_eq!(broken.status, Status::Queued);
-        assert!(broken.command.is_empty());
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].id, "good");
         let warning_count = store.warnings().len();
-        assert!(warning_count >= 2);
+        assert!(warning_count >= 2, "每个损坏文件应记录一条警告");
         let _ = store.list_tasks().unwrap();
         let _ = store.list_tasks().unwrap();
         assert_eq!(
@@ -647,80 +636,6 @@ mod tests {
             warning_count,
             "warnings must be deduplicated"
         );
-        store.close().unwrap();
-    }
-
-    #[test]
-    fn migrates_a_legacy_kv_database() {
-        let dir = temp_dir("migrate");
-        let path = dir.join(DB_FILE);
-        let mut legacy = sample_task("old-1");
-        legacy.command = vec!["ffmpeg".into(), "-i".into(), "old.mkv".into()];
-        legacy.commands.clear();
-        legacy.outputs.clear();
-        legacy.subtasks.clear();
-        legacy.logs.push(LogLine {
-            time: "12:00:02".into(),
-            level: LogLevel::Warn,
-            text: "旧日志".into(),
-        });
-        let presets = PresetList {
-            list: vec![Preset::new("custom", "迁移预设")],
-        };
-        legacy_database(
-            &path,
-            &[
-                ("old-1", &serde_json::to_string(&legacy).unwrap()),
-                ("broken", "{broken"),
-            ],
-            Some(&serde_json::to_string(&presets).unwrap()),
-        );
-
-        let store = Store::open(&path).unwrap();
-        let tasks = store.list_tasks().unwrap();
-        assert_eq!(tasks.len(), 1, "损坏记录应被跳过");
-        let task = &tasks[0];
-        assert_eq!(task.id, "old-1");
-        assert_eq!(
-            task.commands,
-            vec![vec!["ffmpeg".to_string(), "-i".into(), "old.mkv".into()]],
-            "只有 command 的旧记录应补出一条子任务"
-        );
-        assert_eq!(task.outputs, vec!["result/test.mp4".to_string()]);
-        assert_eq!(task.subtasks.len(), 1);
-        assert_eq!(task.logs.len(), 2);
-        assert!(
-            store
-                .warnings()
-                .iter()
-                .any(|warning| warning.contains("损坏任务记录"))
-        );
-
-        assert_eq!(store.load_presets().unwrap(), presets.list);
-        assert_eq!(
-            store.initialize_presets(&dir).unwrap(),
-            presets.list,
-            "迁移后的预设不应被内置预设覆盖"
-        );
-
-        let tables = table_names(&store);
-        for table in [
-            "tasks",
-            "task_jobs",
-            "task_attempts",
-            "task_logs",
-            "presets",
-            "meta",
-        ] {
-            assert!(tables.iter().any(|name| name == table), "缺少表 {table}");
-        }
-        assert_eq!(tables.len(), 6, "迁移后不应残留旧的 KV 表: {tables:?}");
-        store.close().unwrap();
-
-        // 再打开一次不应重复迁移
-        let store = Store::open(&path).unwrap();
-        assert_eq!(store.list_tasks().unwrap().len(), 1);
-        assert_eq!(store.load_presets().unwrap().len(), 1);
         store.close().unwrap();
     }
 }

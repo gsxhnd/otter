@@ -18,7 +18,7 @@ pub use media::{
     DirListing, MediaInfo, ProbeError, StreamInfo, StreamKind, format_bitrate, format_duration,
     format_size, probe, scan_dir, scan_fonts, scan_inputs, scan_inputs_with, scan_videos,
 };
-pub use model::{ExtractOption, Preset, PresetList, SubtitleGroup, VideoBatchOption};
+pub use model::{ExtractOption, Preset, SubtitleGroup, VideoBatchOption};
 pub use output::{OutputCommit, OutputError};
 pub use queue::{
     Progress, ProgressParser, QueueEvent, QueueJob, RunHandle, spawn as spawn_run, spawn_jobs,

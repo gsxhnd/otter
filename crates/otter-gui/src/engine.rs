@@ -1,6 +1,6 @@
 //! GUI 与 otter-core 之间的桥接层。
 //!
-//! 这里持有真实状态：SQLite（SeaORM）数据库、任务与预设、工作区扫描与探测缓存、
+//! 这里持有真实状态：本地 JSON 存储、任务与预设、工作区扫描与探测缓存、
 //! 以及正在运行的 ffmpeg 队列。界面层只读这里的数据，并把用户操作转成对这里的调用。
 
 mod execution;
@@ -12,7 +12,7 @@ mod workspace;
 pub(crate) use source::{SourcePreview, expand_home, extract_output};
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc;
 
 use execution::ActiveRun;
@@ -100,12 +100,7 @@ impl Engine {
             }
             Err(error) => self.status = format!("读取任务失败：{error}"),
         }
-        let data_dir = self
-            .store
-            .path()
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
+        let data_dir = self.store.dir().to_path_buf();
         self.presets = match self.store.initialize_presets(&data_dir) {
             Ok(list) => list,
             Err(error) => {
@@ -131,7 +126,7 @@ impl Engine {
         !self.probing.is_empty() || self.frame_preview.is_pending()
     }
 
-    /// 把指定任务写回数据库。先结束对任务的可变借用，再访问 store。
+    /// 把指定任务写回存储。先结束对任务的可变借用，再访问 store。
     fn persist(&self, task_id: &str) {
         if let Some(task) = self.tasks.iter().find(|task| task.id == task_id) {
             let _ = self.store.save_task(task);

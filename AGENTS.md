@@ -48,7 +48,7 @@ crates/otter/        唯一 bin：启动 GUI，支持 --version
 - **`plan/`**：`TaskPlan` 校验并组装任务快照（`finish_plan` 去重与输入输出冲突检查都在 ffmpeg 层），`VideoBatch` 逐个视频生成 `PlannedJob`；同目录字幕匹配位于 `plan/subtitle.rs`，精确名优先，其次唯一 `<视频名>.<标记>.<后缀>`，找不到或歧义时记录提示并跳过。
 - **`presets.rs`**：内置预设 `builtin_presets`；参数文本用 `otter_ffmpeg::preset_args`。
 - **`queue.rs`**：`job_for_task_item` 把 `Task` 快照适配成 `otter_ffmpeg::queue::QueueJob`。
-- **`store.rs`**：SQLite（SeaORM + sqlx-sqlite），默认 `~/.config/dev.newma.otter/otter.db`（`OTTER_DATA_DIR` 覆盖目录，`open_dir` 只打开不导入旧文件）。关系型表结构见 `store/schema.rs`：`tasks`（主表）、`task_jobs`（子任务，PK `(task_id, position)`）、`task_attempts`（每次尝试）、`task_logs`（任务级日志 `scope = -1`，尝试日志用子任务序号）、`presets`（`position` 保序）、`meta`（少量程序设置，仍是 KV）。只有 ffmpeg argv 与 `task_form` 表单快照保留 JSON 文本列。打开时开 `foreign_keys`/WAL，删任务级联清子表；`save_task` 在一个事务里整批替换子表。`store/migrate.rs` 在打开时把旧 KV 库（`tasks(id, payload)`/`presets(id, payload)`）一次性搬进新表：先读出 payload，再在同一事务里删旧表、建新表、写入，失败整体回滚；迁移成功后不保留任何备份表，重复打开不会再次迁移。`initialize_presets(data_dir)` 在没有预设记录（`presetsSaved` 标记）时导入一次 `presets/advance_presets.json`（`presetsImported` 标记），支持对象或字符串数组；损坏记录去重写入 `warnings()`，损坏的任务 JSON 跳过不崩溃。`close()` 释放运行时/数据库连接。没有 bbolt 迁移。
+- **`store.rs`**：基于 JSON 文件的本地存储，默认数据目录 `~/.config/dev.newma.otter/`（`OTTER_DATA_DIR` 覆盖目录）。目录结构：`meta.json`（键值元数据）、`presets.json`（预设列表）、`tasks/<id>.json`（每个任务一个文件）与 `tasks/index.json`（任务顺序）。`save_task` 写入任务文件并在索引缺失时追加 id，更新已有任务不改顺序；`list_tasks` 按索引顺序读取并自动修复索引，单个任务文件损坏时跳过并记录警告；`delete_task` 删除文件并更新索引。所有写入先写同目录临时文件（`.name.tmp-<pid>-<n>`）再原子 rename，失败清理临时文件；任务 id 中字母数字和 `-_` 以外的字节按 `%XX` 转义为文件名。`initialize_presets(data_dir)` 在没有预设记录（`presetsSaved` 标记）时导入一次 `presets/advance_presets.json`（`presetsImported` 标记），支持对象或字符串数组，损坏时改用内置预设并记录警告；`warnings()` 去重保存读取期间的问题。旧版本 `otter.db` 不读取、不迁移；`close()` 保留为空操作。
 
 ## GUI（otter-gui）
 
@@ -58,7 +58,7 @@ crates/otter/        唯一 bin：启动 GUI，支持 --version
 
 ## 测试约定
 
-- 新逻辑优先补对应 crate 的单元测试，绝不读写真实 `~/.config/dev.newma.otter/otter.db`。
+- 新逻辑优先补对应 crate 的单元测试，绝不读写真实 `~/.config/dev.newma.otter/` 数据目录。
 - 需要真实媒体的测试运行时用 ffmpeg 生成小文件到临时目录，不新增 repo 内 testdata。
 - 修改解析/规划/输出提交时同时检查旧任务 JSON 反序列化兼容（新增字段加 serde default）和 GUI 对枚举新变体的匹配。
 

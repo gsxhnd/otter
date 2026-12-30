@@ -11,7 +11,8 @@ fn test_engine(name: &str) -> (Engine, PathBuf) {
     let root = std::env::temp_dir().join(format!("otter-gui-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
-    let store = Store::open_dir(&root).unwrap();
+    // 数据目录放在隐藏子目录，避免干扰以 root 为工作区的扫描断言。
+    let store = Store::open_dir(root.join(".data")).unwrap();
     (Engine::new(store), root)
 }
 
