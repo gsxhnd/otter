@@ -25,7 +25,7 @@ enum PresetAction {
 }
 
 impl Shell {
-    pub fn presets_page(&mut self, ui: &mut Ui<'_>) {
+    pub(super) fn presets_page(&mut self, ui: &mut Ui<'_>, layout: &super::chrome::PaneLayout) {
         let lang = self.settings.lang;
         let theme = ui
             .theme()
@@ -37,7 +37,7 @@ impl Shell {
             .then_some(self.selected_preset)
             .or_else(|| visible.first().copied());
         let current = selected.and_then(|index| self.engine.presets.get(index));
-        self.settings_dirty |= super::chrome::toolbar(ui, &mut self.settings, |ui| {
+        self.settings_dirty |= layout.toolbar(ui, &mut self.settings, |ui| {
             ui.with_theme(theme, |ui| {
                 ui.row().w(190).children(|ui| {
                     search_input(
@@ -129,7 +129,7 @@ impl Shell {
             .then_some(self.selected_preset)
             .or_else(|| visible.first().copied());
         let t = ui.theme();
-        let narrow = self.content_width(ui) < 850.0;
+        let narrow = layout.width < 850.0;
         ui.with_theme(theme, |ui| {
             ui.row().fill().min_h(0).children(|ui| {
                 if let Some(index) =

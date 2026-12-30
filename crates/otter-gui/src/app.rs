@@ -7,7 +7,7 @@ mod shortcuts;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use cpui::{App, Ui};
+use cpui::{App, Options, Ui, Window};
 
 use crate::engine::Engine;
 use crate::i18n::tr;
@@ -24,12 +24,15 @@ pub const DELETE_PRESET: &str = "delete-preset";
 pub const DELETE_FILE: &str = "delete-file";
 pub const SHORTCUTS: &str = "shortcuts";
 
+pub(crate) fn settings_window() -> Window {
+    Window::named("settings")
+}
+
 pub struct Shell {
     pub engine: Engine,
     pub page: Page,
     pub settings: Settings,
     pub(crate) settings_section: SettingsSection,
-    pub(crate) previous_page: Page,
     pub settings_dirty: bool,
     pub selected_task: usize,
     pub queue_filter: usize,
@@ -81,7 +84,6 @@ impl Shell {
             page: Page::Queue,
             settings,
             settings_section: SettingsSection::default(),
-            previous_page: Page::Queue,
             settings_dirty: false,
             selected_task: 0,
             queue_filter: 0,
@@ -174,6 +176,16 @@ impl Shell {
         true
     }
 
+    pub(crate) fn open_settings(&self, ui: &mut Ui<'_>) {
+        let options = Options::new(tr(self.settings.lang, "设置", "Settings"))
+            .parent(Window::MAIN)
+            .size(820, 660)
+            .min_size(720, 520)
+            .centered()
+            .integrated_title_bar(cfg!(target_os = "macos"));
+        ui.open_window(settings_window(), options);
+    }
+
     fn apply_settings_if_needed(&mut self, ui: &mut Ui<'_>) {
         if !self.settings_dirty {
             return;
@@ -204,20 +216,27 @@ impl Shell {
 
 impl App for Shell {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        self.apply_settings_if_needed(ui);
+        self.shortcuts(ui);
+        if ui.window() == settings_window() {
+            self.render_settings(ui);
+            return;
+        }
+
         // 后台线程回报的队列事件与探测结果在这里汇入界面状态。
         self.engine.drain();
         if self.engine.is_active() || self.engine.background_pending() {
             ui.request_repaint_after(std::time::Duration::from_millis(200));
         }
-        self.apply_settings_if_needed(ui);
-        self.shortcuts(ui);
         self.render_window(ui);
         self.overlays(ui);
     }
 
-    fn close_requested(&mut self, _window: cpui::Window) -> bool {
-        // 退出前中止仍在跑的 ffmpeg 并释放数据库锁。
-        self.engine.close();
+    fn close_requested(&mut self, window: Window) -> bool {
+        if window == Window::MAIN {
+            // 退出前中止仍在跑的 ffmpeg 并释放数据库锁。
+            self.engine.close();
+        }
         true
     }
 }

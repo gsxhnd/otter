@@ -15,12 +15,12 @@ use otter_core::model::Task;
 use std::path::Path;
 
 impl Shell {
-    pub fn queue_page(&mut self, ui: &mut Ui<'_>) {
+    pub(super) fn queue_page(&mut self, ui: &mut Ui<'_>, layout: &super::chrome::PaneLayout) {
         let lang = self.settings.lang;
         let mut open_new = false;
         let mut refresh = false;
         let narrow = ui.window_size().0 < 1100.0;
-        self.settings_dirty |= super::chrome::toolbar(ui, &mut self.settings, |ui| {
+        self.settings_dirty |= layout.toolbar(ui, &mut self.settings, |ui| {
             queue_filters(ui, lang, &self.engine.tasks, &mut self.queue_filter);
             ui.spacer();
             ui.row()

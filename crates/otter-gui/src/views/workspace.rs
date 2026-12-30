@@ -70,7 +70,7 @@ pub(super) fn open_in_file_manager(
 }
 
 impl Shell {
-    pub fn workspace_page(&mut self, ui: &mut Ui<'_>) {
+    pub(super) fn workspace_page(&mut self, ui: &mut Ui<'_>, layout: &super::chrome::PaneLayout) {
         let lang = self.settings.lang;
         if let Some(paths) = ui.file_dialog_result(FOLDER_DIALOG)
             && let Some(path) = paths.first()
@@ -105,7 +105,7 @@ impl Shell {
             .ws_cursor
             .and_then(|index| self.files.get(index))
             .is_some_and(|file| !file.product);
-        self.settings_dirty |= super::chrome::toolbar(ui, &mut self.settings, |ui| {
+        self.settings_dirty |= layout.toolbar(ui, &mut self.settings, |ui| {
             path_action = path_bar(ui, lang, workspace, &mut self.ws_dir_input);
             ui.row()
                 .w(if width < 1100.0 { 145.0 } else { 176.0 })
@@ -172,7 +172,7 @@ impl Shell {
         }
 
         let mut events = files::FileEvents::default();
-        let content_width = self.content_width(ui);
+        let content_width = layout.width;
         let maximum = (content_width - 360.0).clamp(248.0, 430.0);
         let default_width = if width < 1100.0 {
             272.0

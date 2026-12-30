@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use cpui::{Color, IconName, Rect, Sizing, Style, Theme, Ui};
 use otter_core::model::Task;
 
@@ -10,42 +12,58 @@ pub fn divider(ui: &mut Ui<'_>) {
         .children(|_| {});
 }
 
-pub fn nav_item<T: Copy + PartialEq>(
+fn header_tabs<T: Copy + PartialEq, L: std::fmt::Display>(
     ui: &mut Ui<'_>,
     current: &mut T,
-    value: T,
-    label: &str,
-    icon: IconName,
-    badge: Option<usize>,
-    collapsed: bool,
+    tabs: &[(T, L)],
 ) {
-    if collapsed {
-        let tip = badge.map_or_else(|| label.to_owned(), |count| format!("{label} · {count}"));
-        let button = ui.button(&tip).icon(icon).icon_only().tooltip(&tip);
-        let clicked = if *current == value {
-            button.outline().clicked()
-        } else {
-            button.ghost().clicked()
-        };
-        if clicked {
-            *current = value;
-        }
+    let t = ui.theme();
+    ui.with_theme(
+        Theme {
+            foreground: t.accent,
+            ..t
+        },
+        |ui| {
+            ui.tabs(current, tabs).line();
+        },
+    );
+}
+
+pub fn navigation<T: Copy + PartialEq, const N: usize>(
+    ui: &mut Ui<'_>,
+    current: &mut T,
+    items: [(T, IconName, &'static str, Option<usize>); N],
+    in_header: bool,
+) {
+    let t = ui.theme();
+    if in_header {
+        let tabs = items.map(|(value, _, label, badge)| {
+            let text = match badge {
+                Some(count) => Cow::Owned(format!("{label} · {count}")),
+                None => Cow::Borrowed(label),
+            };
+            (value, text)
+        });
+        header_tabs(ui, current, &tabs);
         return;
     }
-    let t = ui.theme();
-    let item_theme = Theme {
-        muted: chrome_color(&t).mix(t.accent, selected_fill(&t).a),
-        foreground: if *current == value {
-            t.accent
-        } else {
-            t.foreground
-        },
-        ..t
-    };
-    ui.with_theme(item_theme, |ui| {
-        let item = ui.sidebar_item(current, value, label).icon(icon);
-        if let Some(count) = badge {
-            item.badge(count).response();
+    ui.column().w_fill().gap(3).children(|ui| {
+        for (value, icon, label, badge) in items {
+            let item_theme = Theme {
+                muted: chrome_color(&t).mix(t.accent, selected_fill(&t).a),
+                foreground: if *current == value {
+                    t.accent
+                } else {
+                    t.foreground
+                },
+                ..t
+            };
+            ui.with_theme(item_theme, |ui| {
+                let item = ui.sidebar_item(current, value, label).icon(icon);
+                if let Some(count) = badge {
+                    item.badge(count).response();
+                }
+            });
         }
     });
 }

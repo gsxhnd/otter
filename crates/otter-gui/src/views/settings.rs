@@ -4,9 +4,9 @@ mod shortcuts;
 pub(crate) use shortcuts::shortcut_list;
 
 use crate::app::Shell;
-use crate::components::{divider, icon_tile, nav_item};
+use crate::components::{divider, icon_tile, navigation};
 use crate::i18n::{Lang, tr};
-use crate::settings::Settings;
+use crate::settings::{Settings, chrome_color};
 use appearance::appearance;
 use cpui::{IconName, Scrollbar, Ui};
 
@@ -33,52 +33,45 @@ impl SettingsSection {
 }
 
 impl Shell {
-    pub(crate) fn settings_sidebar(&mut self, ui: &mut Ui<'_>) {
+    pub(crate) fn render_settings(&mut self, ui: &mut Ui<'_>) {
         let lang = self.settings.lang;
-        let collapsed = self.settings.sidebar_collapsed;
-        let items = ui.column().w_fill().gap(3);
-        let items = if collapsed {
-            items.items_center()
-        } else {
-            items
-        };
-        items.children(|ui| {
-            for (section, icon) in [
-                (SettingsSection::Appearance, IconName::Palette),
-                (SettingsSection::Language, IconName::Globe),
-                (SettingsSection::Workflow, IconName::Settings),
-                (SettingsSection::Shortcuts, IconName::Keyboard),
-                (SettingsSection::About, IconName::Info),
-            ] {
-                nav_item(
-                    ui,
-                    &mut self.settings_section,
-                    section,
-                    section.label(lang),
-                    icon,
-                    None,
-                    collapsed,
-                );
-            }
+        ui.set_title(tr(lang, "设置", "Settings"));
+        let width = 150.0_f32
+            .max(ui.title_bar_insets().left + 8.0)
+            .max(ui.theme().font_size * 9.5);
+        let height = super::chrome::header_height(ui);
+        let background = chrome_color(&ui.theme());
+        let sections = [
+            (SettingsSection::Appearance, IconName::Palette),
+            (SettingsSection::Language, IconName::Globe),
+            (SettingsSection::Workflow, IconName::Settings),
+            (SettingsSection::Shortcuts, IconName::Keyboard),
+            (SettingsSection::About, IconName::Info),
+        ];
+        ui.row().fill().bg(background).children(|ui| {
+            // 设置分类始终固定在左侧，顶部为系统窗口按钮保留拖动区域。
+            ui.column()
+                .w(width)
+                .min_w(width)
+                .h_fill()
+                .px(8)
+                .children(|ui| {
+                    ui.row().w_fill().h(height).drag_window().children(|_| {});
+                    navigation(
+                        ui,
+                        &mut self.settings_section,
+                        sections.map(|(section, icon)| (section, icon, section.label(lang), None)),
+                        false,
+                    );
+                    ui.column().fill().drag_window().children(|_| {});
+                });
+            super::chrome::content_pane(ui, |ui| self.settings_content(ui));
         });
     }
 
-    pub(crate) fn settings_page(&mut self, ui: &mut Ui<'_>) {
+    fn settings_content(&mut self, ui: &mut Ui<'_>) {
         let lang = self.settings.lang;
         let section = self.settings_section;
-        self.settings_dirty |= super::chrome::toolbar(ui, &mut self.settings, |ui| {
-            if ui
-                .button(tr(lang, "返回工作台", "Back to workbench"))
-                .icon(IconName::ArrowLeft)
-                .small()
-                .ghost()
-                .clicked()
-            {
-                self.page = self.previous_page;
-                ui.request_repaint();
-            }
-            ui.spacer();
-        });
         let changed = ui.key(section, |ui| {
             ui.scroll()
                 .fill()
@@ -161,7 +154,7 @@ fn about(ui: &mut Ui<'_>, settings: &mut Settings, lang: Lang) -> bool {
         .items_center()
         .children(|ui| {
             icon_tile(ui, IconName::Film, t.accent, 38.0);
-            ui.column().gap(3).children(|ui| {
+            ui.column().w_fill().min_w(0).gap(3).children(|ui| {
                 ui.text(concat!("Otter ", env!("CARGO_PKG_VERSION")))
                     .font_semibold();
                 ui.text(tr(
@@ -170,7 +163,8 @@ fn about(ui: &mut Ui<'_>, settings: &mut Settings, lang: Lang) -> bool {
                     "Batch transcoding, subtitle muxing and track extraction",
                 ))
                 .text_sm()
-                .muted();
+                .muted()
+                .w_fill();
             });
         });
     divider(ui);

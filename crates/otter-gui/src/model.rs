@@ -19,7 +19,6 @@ pub enum Page {
     Queue,
     Workspace,
     Presets,
-    Settings,
 }
 
 /// 状态在界面上的呈现：标签、图标与配色。

@@ -24,35 +24,6 @@ impl Shell {
         if Self::modal_open(ui) {
             return;
         }
-        if ui.shortcut_pressed(Shortcut::command('1')) {
-            self.page = Page::Queue;
-        }
-        if ui.shortcut_pressed(Shortcut::command('2')) {
-            self.page = Page::Workspace;
-        }
-        if ui.shortcut_pressed(Shortcut::command('3')) {
-            self.page = Page::Presets;
-        }
-        if ui.shortcut_pressed(Shortcut::command('4')) {
-            self.open_settings();
-        }
-        if ui.shortcut_pressed(Shortcut::command('n')) {
-            self.open_new_task(ui);
-        }
-        if ui.shortcut_pressed(Shortcut::command('e')) {
-            self.open_extract_task(ui);
-        }
-        if ui.shortcut_pressed(Shortcut::command('r')) {
-            self.refresh();
-            ui.toast(tr(self.settings.lang, "已刷新", "Refreshed"))
-                .success();
-        }
-        if ui.shortcut_pressed(Shortcut::command(',')) {
-            self.open_settings();
-        }
-        if ui.shortcut_pressed(Shortcut::command('/')) {
-            ui.open_dialog(SHORTCUTS);
-        }
         if ui.shortcut_pressed(Shortcut::command('l').shift()) {
             let dark = ui.theme().is_dark();
             self.settings.theme_mode = if dark {
@@ -65,6 +36,40 @@ impl Shell {
         }
         if ui.shortcut_pressed(Shortcut::command('q')) {
             ui.quit();
+        }
+        if ui.window() == super::settings_window() {
+            if ui.shortcut_pressed(Shortcut::command('w')) {
+                ui.request_close();
+            }
+            return;
+        }
+        if ui.shortcut_pressed(Shortcut::command('1')) {
+            self.page = Page::Queue;
+        }
+        if ui.shortcut_pressed(Shortcut::command('2')) {
+            self.page = Page::Workspace;
+        }
+        if ui.shortcut_pressed(Shortcut::command('3')) {
+            self.page = Page::Presets;
+        }
+        if ui.shortcut_pressed(Shortcut::command('4'))
+            || ui.shortcut_pressed(Shortcut::command(','))
+        {
+            self.open_settings(ui);
+        }
+        if ui.shortcut_pressed(Shortcut::command('n')) {
+            self.open_new_task(ui);
+        }
+        if ui.shortcut_pressed(Shortcut::command('e')) {
+            self.open_extract_task(ui);
+        }
+        if ui.shortcut_pressed(Shortcut::command('r')) {
+            self.refresh();
+            ui.toast(tr(self.settings.lang, "已刷新", "Refreshed"))
+                .success();
+        }
+        if ui.shortcut_pressed(Shortcut::command('/')) {
+            ui.open_dialog(SHORTCUTS);
         }
     }
 }

@@ -16,7 +16,7 @@ use otter_core::media;
 use otter_core::model::{Attempt, LogLevel, LogLine, Status};
 use otter_core::store::Store;
 
-use crate::app::{EXTRACT_TASK, NEW_TASK, SHORTCUTS, Shell, empty_subtitle_group};
+use crate::app::{EXTRACT_TASK, NEW_TASK, SHORTCUTS, Shell, empty_subtitle_group, settings_window};
 use crate::engine::Engine;
 use crate::i18n::Lang;
 use crate::model::{Page, SubtitleDraft, TaskDraft};
@@ -110,15 +110,62 @@ fn render(shell: &mut Shell, theme: Theme, name: &str) {
 }
 
 fn render_at_size(shell: &mut Shell, theme: Theme, name: &str, width: f32, height: f32) {
+    render_window(shell, theme, name, width, height, Window::MAIN);
+}
+
+fn render_settings(shell: &mut Shell, theme: Theme, name: &str, width: f32, height: f32) {
+    render_window(shell, theme, name, width, height, settings_window());
+}
+
+fn render_window(
+    shell: &mut Shell,
+    theme: Theme,
+    name: &str,
+    width: f32,
+    height: f32,
+    window: Window,
+) {
     let scale = 2;
     let mut target = Offscreen::new(width, height, scale as f32).expect("离屏渲染目标");
     let mut ctx = Context::new(theme);
+    if window == settings_window() {
+        ctx.set_windows(window, &[Window::MAIN, window]);
+    }
+    let has_header = window == Window::MAIN && shell.settings.sidebar_collapsed;
+    let insets = cpui::TitleBarInsets::new(78.0, 0.0, 28.0);
+    if has_header || window == settings_window() {
+        ctx.set_title_bar_insets(insets);
+    }
     ctx.frame(&mut target, shell);
     let snapshot = target.snapshot();
-    // 在面板中央取样：工具栏也要在边框内，上下外间距均为 8 px。
-    let pixel = |y: u32| snapshot.pixels[(y * snapshot.width + snapshot.width / 2) as usize];
-    let top = 8 * scale;
-    let bottom = snapshot.height - top - 1;
+    let at = |x: u32, y: u32| snapshot.pixels[(y * snapshot.width + x) as usize];
+    let pixel = |y: u32| at(snapshot.width / 2, y);
+    let gutter = 8 * scale;
+    let header = if has_header {
+        40.0_f32.max(theme.control_height + 4.0) as u32 * scale
+    } else {
+        0
+    };
+    let top = header + gutter;
+    let bottom = snapshot.height - gutter - 1;
+    if has_header || window == settings_window() {
+        for y in 0..insets.height as u32 * scale {
+            assert!(
+                (0..insets.left as u32 * scale).all(|x| at(x, y) == at(0, 0)),
+                "{name} 遮挡窗口按钮"
+            );
+        }
+    }
+    if window == settings_window() {
+        assert_eq!(at(120 * scale, top), at(0, 0), "{name} 左侧分类区缺失");
+    }
+    if has_header {
+        assert_eq!(
+            at(gutter, snapshot.height / 2),
+            pixel(top),
+            "{name} 左侧仍占用侧栏宽度"
+        );
+    }
     assert_ne!(pixel(top), pixel(top - 1), "{name} 缺少上边框");
     assert_eq!(pixel(top), pixel(bottom), "{name} 上下边框未对齐");
     assert_eq!(pixel(top - 1), pixel(bottom + 1), "{name} 上下外间距不一致");
@@ -160,6 +207,97 @@ fn check_queue_interaction(shell: Shell, theme: Theme) -> Shell {
         ctx.frame(target, app)
     }
 
+    fn check_settings_window(
+        ctx: &mut Context,
+        target: &mut Offscreen,
+        app: &mut TestShell,
+        theme: Theme,
+    ) {
+        let right_x = if cfg!(target_os = "macos") {
+            1160.0
+        } else {
+            1076.0
+        };
+        let opened = click(ctx, target, app, right_x - 28.0, 20.0);
+        let [(window, options)] = opened.open_windows.as_slice() else {
+            panic!("应打开一个设置窗口")
+        };
+        assert_eq!(*window, settings_window());
+        assert_eq!(options.parent, Some(Window::MAIN));
+        assert_eq!(app.0.page, Page::Presets);
+        let windows = [Window::MAIN, *window];
+        ctx.set_windows(Window::MAIN, &windows);
+        for key in [',', '4'] {
+            ctx.input.push_shortcut(cpui::Shortcut::command(key));
+            let raised = ctx.frame(target, app);
+            assert_eq!(raised.open_windows[0].0, *window);
+        }
+
+        let mut prefs = Context::new(theme);
+        prefs.set_windows(*window, &windows);
+        prefs.set_title_bar_insets(cpui::TitleBarInsets::new(78.0, 0.0, 28.0));
+        let mut panel = Offscreen::new(options.size.0, options.size.1, 1.0).unwrap();
+        let previous_theme = app.0.settings.theme_preset;
+        click(&mut prefs, &mut panel, app, 405.0, 150.0);
+        assert_eq!(app.0.settings.theme_preset, 1);
+        click(&mut prefs, &mut panel, app, 65.0, 92.0);
+        assert!(app.0.settings_section == SettingsSection::Language);
+        prefs.input.push_shortcut(cpui::Shortcut::command('1'));
+        prefs.frame(&mut panel, app);
+        assert_eq!(app.0.page, Page::Presets);
+        assert!(app.0.settings.sidebar_collapsed);
+        prefs.input.push_shortcut(cpui::Shortcut::command('w'));
+        assert!(prefs.frame(&mut panel, app).request_close);
+        assert!(app.0.close_requested(*window));
+        assert_eq!(app.0.settings.theme_preset, 1);
+        assert!(!app.0.engine.store.list_tasks().unwrap().is_empty());
+        app.0.settings.theme_preset = previous_theme;
+        ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+        app.0.settings_section = SettingsSection::Appearance;
+    }
+
+    fn animate_sidebar(ctx: &mut Context, target: &mut Offscreen, app: &mut TestShell) {
+        let start = ctx.input.time.unwrap();
+        let mut positions = Vec::new();
+        for frame in 1..=10 {
+            ctx.input.time = Some(start + std::time::Duration::from_millis(frame * 25));
+            ctx.frame(target, app);
+            let snapshot = target.snapshot();
+            let at = |x: usize, y: usize| snapshot.pixels[y * snapshot.width as usize + x];
+            // 动画中途圆角面板不能从窗口按钮下方穿过。
+            assert!((0..28).all(|y| (0..78).all(|x| at(x, y) == at(0, 0))));
+            let border = at(590, 751);
+            let left = (8..=160)
+                .find(|&x| at(x, 380) == border)
+                .expect("面板左边框");
+            positions.push(left);
+            if frame == 4 {
+                let name = if app.0.settings.sidebar_collapsed {
+                    "collapse"
+                } else {
+                    "expand"
+                };
+                write_bmp(
+                    &std::env::temp_dir().join(format!("gui-{name}-mid.bmp")),
+                    snapshot.width,
+                    snapshot.height,
+                    &snapshot.pixels,
+                );
+            }
+        }
+        assert!(
+            positions.iter().any(|&x| x > 8 && x < 160),
+            "缺少过渡帧：{positions:?}"
+        );
+        if app.0.settings.sidebar_collapsed {
+            assert!(positions.is_sorted_by(|a, b| a >= b));
+            assert_eq!(positions.last(), Some(&8));
+        } else {
+            assert!(positions.is_sorted());
+            assert_eq!(positions.last(), Some(&160));
+        }
+    }
+
     let mut target = Offscreen::new(1180.0, 760.0, 1.0).unwrap();
     let mut ctx = Context::new(theme);
     let mut app = TestShell(shell);
@@ -176,11 +314,28 @@ fn check_queue_interaction(shell: Shell, theme: Theme) -> Shell {
     click(&mut ctx, &mut target, &mut app, 531.0, 79.0);
     assert_eq!(app.0.selected_subtask, None);
 
+    ctx.input.time = Some(std::time::Instant::now());
+    ctx.set_title_bar_insets(cpui::TitleBarInsets::new(78.0, 0.0, 28.0));
     click(&mut ctx, &mut target, &mut app, 181.0, 33.0);
     assert!(app.0.settings.sidebar_collapsed);
-    click(&mut ctx, &mut target, &mut app, 29.0, 70.0);
+    animate_sidebar(&mut ctx, &mut target, &mut app);
+    click(&mut ctx, &mut target, &mut app, 158.0, 20.0);
     assert_eq!(app.0.page, Page::Workspace);
-    click(&mut ctx, &mut target, &mut app, 87.0, 33.0);
+    click(&mut ctx, &mut target, &mut app, 333.0, 20.0);
+    assert_eq!(app.0.page, Page::Presets);
+    check_settings_window(&mut ctx, &mut target, &mut app, theme);
+    click(&mut ctx, &mut target, &mut app, 102.0, 20.0);
+    assert!(!app.0.settings.sidebar_collapsed);
+    animate_sidebar(&mut ctx, &mut target, &mut app);
+
+    // 关闭动效后，即使帧时间不前进也应当立即切换。
+    ctx.set_theme(Theme {
+        motion: 0.0,
+        ..theme
+    });
+    click(&mut ctx, &mut target, &mut app, 185.0, 33.0);
+    assert!(app.0.settings.sidebar_collapsed);
+    click(&mut ctx, &mut target, &mut app, 102.0, 20.0);
     assert!(!app.0.settings.sidebar_collapsed);
 
     app.0.page = Page::Queue;
@@ -428,10 +583,14 @@ fn snapshots_render_every_page() {
     assert!(matches!(shell.engine.preview(&preview_file), Some(Some(_))));
     render(&mut shell, dark, "workspace-dark");
     render(&mut shell, light, "workspace-light");
+    shell.settings.sidebar_collapsed = true;
+    render(&mut shell, light, "workspace-collapsed-light");
+    shell.settings.sidebar_collapsed = false;
 
     shell.page = Page::Presets;
     render(&mut shell, dark, "presets-dark");
     shell.settings.sidebar_collapsed = true;
+    render(&mut shell, dark, "presets-collapsed-dark");
     shell.settings.preset_font_size = 20;
     render_at_size(
         &mut shell,
@@ -443,24 +602,34 @@ fn snapshots_render_every_page() {
     shell.settings.preset_font_size = 15;
     shell.settings.sidebar_collapsed = false;
 
-    shell.page = Page::Settings;
-    render(&mut shell, dark, "settings-dark");
+    render_settings(&mut shell, dark, "settings-dark", 820.0, 660.0);
 
     // 主题画廊：切换预设后重新生成主题，核对整套配色与选中态。
     shell.settings.theme_preset = 1;
     let (_, ocean_dark) = settings::themes(&shell.settings);
-    render(&mut shell, ocean_dark, "settings-theme-ocean-dark");
+    render_settings(
+        &mut shell,
+        ocean_dark,
+        "settings-theme-ocean-dark",
+        820.0,
+        660.0,
+    );
     shell.page = Page::Queue;
     render(&mut shell, ocean_dark, "queue-theme-ocean-dark");
-    shell.page = Page::Settings;
     shell.settings.theme_preset = 6;
     let (bamboo_light, _) = settings::themes(&shell.settings);
-    render(&mut shell, bamboo_light, "settings-theme-bamboo-light");
+    render_settings(
+        &mut shell,
+        bamboo_light,
+        "settings-theme-bamboo-light",
+        820.0,
+        660.0,
+    );
     shell.settings.theme_preset = 0;
     shell.settings.lang = Lang::En;
-    render_at_size(&mut shell, light, "settings-light-en-min", 1000.0, 640.0);
+    render_settings(&mut shell, light, "settings-light-en-min", 720.0, 520.0);
     shell.settings_section = SettingsSection::Workflow;
-    render_at_size(&mut shell, light, "settings-workflow-en-min", 1000.0, 640.0);
+    render_settings(&mut shell, light, "settings-workflow-en-min", 720.0, 520.0);
     shell.page = Page::Queue;
     render_at_size(&mut shell, dark, "queue-dark-en-min", 1000.0, 640.0);
     shell.page = Page::Workspace;
@@ -493,15 +662,39 @@ fn snapshots_render_every_page() {
         640.0,
     );
     shell.selected_subtask = None;
+    render_settings(
+        &mut shell,
+        large_type,
+        "settings-workflow-large-dark",
+        720.0,
+        520.0,
+    );
     shell.settings.sidebar_collapsed = false;
-    shell.page = Page::Settings;
+    shell.settings_section = SettingsSection::Appearance;
+    render_settings(&mut shell, large_type, "settings-large-dark", 720.0, 520.0);
+    shell.settings_section = SettingsSection::Language;
+    render_settings(
+        &mut shell,
+        large_light,
+        "settings-language-large-light",
+        720.0,
+        520.0,
+    );
+    shell.settings_section = SettingsSection::About;
+    render_settings(
+        &mut shell,
+        large_type,
+        "settings-about-large-dark",
+        720.0,
+        520.0,
+    );
     shell.settings_section = SettingsSection::Shortcuts;
-    render_at_size(
+    render_settings(
         &mut shell,
         large_light,
         "shortcuts-large-light",
-        1000.0,
-        640.0,
+        720.0,
+        520.0,
     );
     shell.settings.font_size = 13;
     shell.settings.lang = Lang::Zh;
