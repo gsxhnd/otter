@@ -256,8 +256,19 @@ fn check_queue_interaction(shell: Shell, theme: Theme) -> Shell {
         app.0.settings_section = SettingsSection::Appearance;
     }
 
-    fn animate_sidebar(ctx: &mut Context, target: &mut Offscreen, app: &mut TestShell) {
+    fn animate_sidebar(
+        ctx: &mut Context,
+        target: &mut Offscreen,
+        app: &mut TestShell,
+        theme: Theme,
+    ) {
         let start = ctx.input.time.unwrap();
+        // 与 views/chrome.rs 的 sidebar_width 保持一致：窗口宽 1180、标题栏左内边距 78。
+        let sidebar_width = 152.0_f32
+            .max(78.0 + 8.0)
+            .max(theme.font_size * 11.5)
+            .round() as usize;
+        let expanded_left = 8 + sidebar_width;
         let mut positions = Vec::new();
         for frame in 1..=10 {
             ctx.input.time = Some(start + std::time::Duration::from_millis(frame * 25));
@@ -267,7 +278,7 @@ fn check_queue_interaction(shell: Shell, theme: Theme) -> Shell {
             // 动画中途圆角面板不能从窗口按钮下方穿过。
             assert!((0..28).all(|y| (0..78).all(|x| at(x, y) == at(0, 0))));
             let border = at(590, 751);
-            let left = (8..=160)
+            let left = (8..=expanded_left)
                 .find(|&x| at(x, 380) == border)
                 .expect("面板左边框");
             positions.push(left);
@@ -286,7 +297,7 @@ fn check_queue_interaction(shell: Shell, theme: Theme) -> Shell {
             }
         }
         assert!(
-            positions.iter().any(|&x| x > 8 && x < 160),
+            positions.iter().any(|&x| x > 8 && x < expanded_left),
             "缺少过渡帧：{positions:?}"
         );
         if app.0.settings.sidebar_collapsed {
@@ -294,7 +305,7 @@ fn check_queue_interaction(shell: Shell, theme: Theme) -> Shell {
             assert_eq!(positions.last(), Some(&8));
         } else {
             assert!(positions.is_sorted());
-            assert_eq!(positions.last(), Some(&160));
+            assert_eq!(positions.last(), Some(&expanded_left));
         }
     }
 
@@ -318,7 +329,7 @@ fn check_queue_interaction(shell: Shell, theme: Theme) -> Shell {
     ctx.set_title_bar_insets(cpui::TitleBarInsets::new(78.0, 0.0, 28.0));
     click(&mut ctx, &mut target, &mut app, 181.0, 33.0);
     assert!(app.0.settings.sidebar_collapsed);
-    animate_sidebar(&mut ctx, &mut target, &mut app);
+    animate_sidebar(&mut ctx, &mut target, &mut app, theme);
     click(&mut ctx, &mut target, &mut app, 158.0, 20.0);
     assert_eq!(app.0.page, Page::Workspace);
     click(&mut ctx, &mut target, &mut app, 333.0, 20.0);
@@ -326,7 +337,7 @@ fn check_queue_interaction(shell: Shell, theme: Theme) -> Shell {
     check_settings_window(&mut ctx, &mut target, &mut app, theme);
     click(&mut ctx, &mut target, &mut app, 102.0, 20.0);
     assert!(!app.0.settings.sidebar_collapsed);
-    animate_sidebar(&mut ctx, &mut target, &mut app);
+    animate_sidebar(&mut ctx, &mut target, &mut app, theme);
 
     // 关闭动效后，即使帧时间不前进也应当立即切换。
     ctx.set_theme(Theme {
