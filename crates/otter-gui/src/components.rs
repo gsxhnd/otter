@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use cpui::{Color, IconName, Rect, Sizing, Style, Theme, Ui};
+use cpui::{Color, IconName, Key, Motion, Rect, Sizing, Style, Theme, Ui};
 use otter_core::model::Task;
 
 use crate::model::Status;
@@ -92,6 +92,92 @@ pub fn ghost_icon(ui: &mut Ui<'_>, icon: IconName, tip: &str) -> bool {
         .icon_only()
         .tooltip(tip)
         .clicked()
+}
+
+/// 带点击旋转动画的刷新图标按钮；返回是否被鼠标或键盘激活。
+///
+/// 每次激活让图标顺时针转一圈，动画进度由 CPUI 跨帧保存；关闭界面动效时直接跳到终点。
+pub fn refresh_icon(ui: &mut Ui<'_>, tip: &str) -> bool {
+    let t = ui.theme();
+    let height = t.control_height_sm;
+    let color = t.foreground;
+    let icon_side = t.font_size_sm + 2.0;
+    let hover_bg = t.muted;
+    let active_bg = t.muted.mix(t.foreground, 0.06);
+    let mut turns = ui.local("refresh-spin-turns", || 0_u32);
+    let progress = ui.animate_with(
+        "refresh-spin",
+        turns as f32,
+        Motion::new(0.45).cubic_bezier(0.2, 0.0, 0.0, 1.0),
+    );
+    // 整圈结束时浮点误差可能让 fract 贴近 1，直接归零避免停在歪斜的末帧。
+    let mut phase = progress - progress.floor();
+    if phase > 0.999 {
+        phase = 0.0;
+    }
+    let angle = phase * std::f32::consts::TAU;
+    let style = Style::row()
+        .w(height)
+        .h(height)
+        .rounded(t.radius)
+        .bg(t.muted.alpha(0.0))
+        .center();
+    let response = ui
+        .container(style)
+        .hover(move |s| s.bg(hover_bg))
+        .active(move |s| s.bg(active_bg))
+        .children_with_response(|ui| {
+            ui.canvas(height, height)
+                .keys(&[Key::Enter, Key::Space])
+                .aria_role(cpui::accesskit::Role::Button)
+                .aria_label(tip)
+                .rounded(t.radius)
+                .paint(move |p| paint_refresh_icon(p, angle, icon_side, color))
+        })
+        .0;
+    let activated = response.clicked()
+        || ui.key_pressed_on(&response, Key::Enter)
+        || ui.key_pressed_on(&response, Key::Space);
+    if activated {
+        turns = turns.wrapping_add(1);
+        ui.request_repaint();
+    }
+    ui.local_mut("refresh-spin-turns", || 0_u32, |saved| *saved = turns);
+    ui.tooltip(&response, tip);
+    activated
+}
+
+/// 按 24 格刷新图标的线段绘制缩小并绕中心旋转后的图标。
+fn paint_refresh_icon(p: &mut cpui::Painter<'_>, angle: f32, side: f32, color: Color) {
+    let (w, h) = p.size();
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let scale = side / 24.0;
+    let stroke = (2.0 * scale).max(1.0);
+    let (cx, cy) = (w / 2.0, h / 2.0);
+    let (sin, cos) = angle.sin_cos();
+    let point = |x: f32, y: f32| -> (f32, f32) {
+        let dx = (x - 12.0) * scale;
+        let dy = (y - 12.0) * scale;
+        (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+    };
+    const STEPS: usize = 48;
+    let end = 315.0_f32.to_radians();
+    let mut prev = point(12.0 + 8.0, 12.0);
+    for step in 1..=STEPS {
+        let a = end * step as f32 / STEPS as f32;
+        let next = point(12.0 + 8.0 * a.cos(), 12.0 + 8.0 * a.sin());
+        p.line(prev, next, stroke, color);
+        prev = next;
+    }
+    for ((fx, fy), (tx, ty)) in [
+        ((17.657, 6.343), (20.0, 8.4)),
+        ((20.0, 8.4), (20.0, 4.036)),
+        ((20.0, 8.4), (15.636, 8.4)),
+    ] {
+        p.line(point(fx, fy), point(tx, ty), stroke, color);
+    }
 }
 
 pub fn primary_icon(ui: &mut Ui<'_>, icon: IconName, tip: &str) -> bool {

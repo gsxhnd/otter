@@ -4,7 +4,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use crate::components::ghost_icon;
+use crate::components::{ghost_icon, refresh_icon};
 use crate::i18n::{Lang, tr};
 use crate::settings::selected_fill;
 use crate::views::sheets::path::{smart_dir_suggestions, suggestion_label};
@@ -145,11 +145,7 @@ pub(super) fn path_bar(
             {
                 action = PathBarAction::Jump(path.to_path_buf());
             }
-            if ghost_icon(
-                ui,
-                IconName::Refresh,
-                tr(lang, "刷新当前目录", "Refresh folder"),
-            ) {
+            if refresh_icon(ui, tr(lang, "刷新当前目录", "Refresh folder")) {
                 action = PathBarAction::Refresh;
             }
             if state.editing {
