@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v0.2.3
+
+- FEAT: 工作区刷新按钮点击（或 Enter / Space）后图标顺时针旋转一圈，关闭界面动效时直接跳到终点
+- FIX: Windows 11 无边框主窗口外轮廓改为圆角，Windows 10 保持直角
+- CI: 发布流程移除 `cargo-about` 与第三方许可清单生成；Linux 新增 RPM 安装包（`packaging/rpm/otter.spec`），校验 DEB / RPM 架构与版本并随 Release 上传
+
 ## v0.2.2
 
 - CI: macOS 安装包改为在 Ubuntu 上用 `macos-cross-action` 交叉编译 ARM64 / Intel 两个架构并组装 `.app` / `.dmg`（不签名、不占用 macOS runner）；三个发布工作流移除标签与版本一致性校验，改从 `cargo metadata` 读取版本

@@ -9,7 +9,7 @@ resolver = "2"
 default-members = ["crates/otter"]
 
 [workspace.package]
-version = "0.2.2"
+version = "0.2.3"
 
 [workspace.dependencies]
 otter-core = { path = "crates/otter-core" }
