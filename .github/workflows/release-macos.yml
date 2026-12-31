@@ -61,8 +61,13 @@ jobs:
       - name: 校验 Mach-O 架构
         run: |
           expected="${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }}"
-          file "target/$TARGET/release/otter"
-          file "target/$TARGET/release/otter" | grep -q "Mach-O 64-bit executable $expected"
+          info=$(file -b "target/$TARGET/release/otter")
+          echo "$info"
+          # Ubuntu 的 file 输出 `Mach-O 64-bit <arch> executable`，旧版输出 `Mach-O 64-bit executable <arch>`。
+          case "$info" in
+            "Mach-O 64-bit executable $expected"*|"Mach-O 64-bit $expected executable"*) ;;
+            *) echo "Mach-O 架构不符，期望 $expected：$info" >&2; exit 1 ;;
+          esac
           cp "target/$TARGET/release/otter" compiled/otter
 
       - uses: actions/upload-artifact@v7
@@ -127,7 +132,13 @@ jobs:
       - name: 校验 .app 架构
         run: |
           expected="${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }}"
-          file package/Otter.app/Contents/MacOS/otter | grep -q "Mach-O 64-bit executable $expected"
+          info=$(file -b package/Otter.app/Contents/MacOS/otter)
+          echo "$info"
+          # Ubuntu 的 file 输出 `Mach-O 64-bit <arch> executable`，旧版输出 `Mach-O 64-bit executable <arch>`。
+          case "$info" in
+            "Mach-O 64-bit executable $expected"*|"Mach-O 64-bit $expected executable"*) ;;
+            *) echo "Mach-O 架构不符，期望 $expected：$info" >&2; exit 1 ;;
+          esac
 
       - name: 使用专用镜像生成磁盘映像
         run: |
