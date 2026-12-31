@@ -8,6 +8,7 @@ mod settings;
 mod snapshots;
 mod themes;
 mod views;
+mod window_rounding;
 
 use otter_core::store::Store;
 

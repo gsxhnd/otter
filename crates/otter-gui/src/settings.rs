@@ -316,11 +316,13 @@ pub(crate) fn selected_fill(theme: &Theme) -> Color {
         .alpha(if theme.is_dark() { 0.17 } else { 0.12 })
 }
 
+pub(crate) const MAIN_WINDOW_TITLE: &str = "Otter";
+
 pub fn options(settings: &Settings) -> Options {
     let (light, dark) = themes(settings);
     let native_title_bar = cfg!(target_os = "macos");
     let (width, height) = WINDOW_SIZES[window_size_index(settings.window_size)];
-    Options::new("Otter")
+    Options::new(MAIN_WINDOW_TITLE)
         .size(width, height)
         .min_size(1000, 640)
         .centered()

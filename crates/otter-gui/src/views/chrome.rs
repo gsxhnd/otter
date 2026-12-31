@@ -146,6 +146,7 @@ fn sidebar_width(ui: &Ui<'_>) -> f32 {
 
 impl Shell {
     pub(crate) fn render_window(&mut self, ui: &mut Ui<'_>) {
+        crate::window_rounding::ensure();
         let theme = ui.theme();
         let collapsed = self.settings.sidebar_collapsed;
         let progress = ui.animate_with(
