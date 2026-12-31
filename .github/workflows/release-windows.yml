@@ -42,9 +42,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}-packager-0.11.8
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-about@0.9.3
       - name: 安装 cargo-packager
         run: cargo install cargo-packager --version 0.11.8 --locked
 
@@ -56,12 +53,8 @@ jobs:
           export RUSTFLAGS='-C target-feature=+crt-static'
           cargo build --locked --release -p otter --target "$TARGET"
 
-      - name: 生成依赖许可清单并打包
+      - name: 打包 NSIS 安装包
         run: |
-          cargo about init
-          cargo about generate --locked --manifest-path crates/otter/Cargo.toml \
-            --target "$TARGET" about.hbs -o target/THIRD-PARTY-LICENSES.html
-          test -s target/THIRD-PARTY-LICENSES.html
           # cargo-packager 会先切到 crates/otter 再打包，输出目录必须用绝对路径。
           cargo packager --release -p otter --target "$TARGET" \
             --formats nsis --out-dir "$GITHUB_WORKSPACE/package"
@@ -80,7 +73,7 @@ jobs:
           $installer = @(Get-Item package/*-setup.exe)
           if ($installer.Count -ne 1) { throw '应当只生成一个 NSIS 安装程序' }
           Move-Item $installer[0].FullName "dist/$env:ASSET-setup.exe"
-          Compress-Archive -Path $exe, 'LICENSE', 'target/THIRD-PARTY-LICENSES.html' -DestinationPath "dist/$env:ASSET.zip"
+          Compress-Archive -Path $exe, 'LICENSE' -DestinationPath "dist/$env:ASSET.zip"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -117,6 +110,6 @@ jobs:
           gh release view "$tag" >/dev/null 2>&1 || \
             gh release create "$tag" --verify-tag --draft \
               --title "Otter $tag" --generate-notes \
-              --notes '桌面 GUI 版。请安装包含 ffmpeg 和 ffprobe 的 FFmpeg，DEB 已声明系统依赖。Windows 和 macOS 均未签名。' || \
+              --notes '桌面 GUI 版。请安装包含 ffmpeg 和 ffprobe 的 FFmpeg，DEB/RPM 已声明系统依赖。Windows 和 macOS 均未签名。' || \
             gh release view "$tag" >/dev/null
           gh release upload "$tag" otter-* SHA256SUMS-windows --clobber

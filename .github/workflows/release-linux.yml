@@ -42,14 +42,11 @@ jobs:
       - name: 安装 Linux 构建依赖
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfontconfig1-dev libwayland-dev libxkbcommon-dev libx11-dev
+          sudo apt-get install -y libfontconfig1-dev libwayland-dev libxkbcommon-dev libx11-dev rpm cpio
 
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}-packager-0.11.8
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-about@0.9.3
       - name: 安装 cargo-packager
         run: cargo install cargo-packager --version 0.11.8 --locked
 
@@ -59,23 +56,35 @@ jobs:
           CARGO_PROFILE_RELEASE_STRIP: symbols
         run: cargo build --locked --release -p otter --target "$TARGET"
 
-      - name: 生成依赖许可清单并打包
+      - name: 打包 DEB 和 RPM
         run: |
-          cargo about init
-          cargo about generate --locked --manifest-path crates/otter/Cargo.toml \
-            --target "$TARGET" about.hbs -o target/THIRD-PARTY-LICENSES.html
-          test -s target/THIRD-PARTY-LICENSES.html
           # cargo-packager 会先切到 crates/otter 再打包，输出目录必须用绝对路径。
           cargo packager --release -p otter --target "$TARGET" \
             --formats deb --out-dir "$GITHUB_WORKSPACE/package"
+          rpm_topdir="$RUNNER_TEMP/rpmbuild"
+          mkdir -p "$rpm_topdir/BUILD" "$rpm_topdir/RPMS" "$rpm_topdir/SOURCES" \
+            "$rpm_topdir/SPECS" "$rpm_topdir/SRPMS"
+          cp "target/$TARGET/release/otter" "$rpm_topdir/SOURCES/otter"
+          cp LICENSE "$rpm_topdir/SOURCES/LICENSE"
+          cp packaging/rpm/otter.desktop "$rpm_topdir/SOURCES/otter.desktop"
+          rpmbuild -bb --define "_topdir $rpm_topdir" \
+            --define "otter_version $VERSION" packaging/rpm/otter.spec
+          find "$rpm_topdir/RPMS" -name 'otter-*.rpm' -exec mv -t package {} +
 
-      - name: 校验 DEB 架构和程序版本，生成 Linux 便携包
+      - name: 校验 DEB / RPM 架构和程序版本，生成 Linux 便携包
         run: |
           mv package/*.deb "dist/$ASSET.deb"
           test "$(dpkg-deb -f "dist/$ASSET.deb" Architecture)" = '${{ matrix.arch }}'
           dpkg-deb -x "dist/$ASSET.deb" deb
           test "$(deb/usr/bin/otter --version)" = "otter $VERSION"
-          tar -czf "dist/$ASSET.tar.gz" LICENSE -C target THIRD-PARTY-LICENSES.html -C "$TARGET/release" otter
+          mv package/*.rpm "dist/$ASSET.rpm"
+          rpm_arch="${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }}"
+          test "$(rpm -qp --qf '%{ARCH}' "dist/$ASSET.rpm")" = "$rpm_arch"
+          test "$(rpm -qp --qf '%{VERSION}' "dist/$ASSET.rpm")" = "$VERSION"
+          mkdir -p rpm-root
+          (cd rpm-root && rpm2cpio "../dist/$ASSET.rpm" | cpio -idm --quiet)
+          test "$(rpm-root/usr/bin/otter --version)" = "otter $VERSION"
+          tar -czf "dist/$ASSET.tar.gz" LICENSE -C "target/$TARGET/release" otter
 
       - uses: actions/upload-artifact@v7
         with:
@@ -112,6 +121,6 @@ jobs:
           gh release view "$tag" >/dev/null 2>&1 || \
             gh release create "$tag" --verify-tag --draft \
               --title "Otter $tag" --generate-notes \
-              --notes '桌面 GUI 版。请安装包含 ffmpeg 和 ffprobe 的 FFmpeg，DEB 已声明系统依赖。Windows 和 macOS 均未签名。' || \
+              --notes '桌面 GUI 版。请安装包含 ffmpeg 和 ffprobe 的 FFmpeg，DEB/RPM 已声明系统依赖，.tar.gz 为给其他发行版的便携二进制。Windows 和 macOS 均未签名。' || \
             gh release view "$tag" >/dev/null
           gh release upload "$tag" otter-* SHA256SUMS-linux --clobber

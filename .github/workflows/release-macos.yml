@@ -55,16 +55,6 @@ jobs:
           deployment-target: "13.0"
           install-codesign-shim: "false"
 
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-about@0.9.3
-      - name: 生成第三方许可清单
-        run: |
-          cargo about init
-          cargo about generate --locked --manifest-path crates/otter/Cargo.toml \
-            --target "$TARGET" about.hbs -o target/THIRD-PARTY-LICENSES.html
-          test -s target/THIRD-PARTY-LICENSES.html
-
       - name: 交叉编译
         run: cargo build --release --locked --target "$TARGET" -p otter
 
@@ -74,7 +64,6 @@ jobs:
           file "target/$TARGET/release/otter"
           file "target/$TARGET/release/otter" | grep -q "Mach-O 64-bit executable $expected"
           cp "target/$TARGET/release/otter" compiled/otter
-          cp target/THIRD-PARTY-LICENSES.html compiled/THIRD-PARTY-LICENSES.html
 
       - uses: actions/upload-artifact@v7
         with:
@@ -122,9 +111,8 @@ jobs:
         run: |
           mkdir -p "target/$TARGET/release"
           cp compiled/otter "target/$TARGET/release/otter"
-          cp compiled/THIRD-PARTY-LICENSES.html target/THIRD-PARTY-LICENSES.html
           chmod +x "target/$TARGET/release/otter"
-          test -s target/THIRD-PARTY-LICENSES.html
+          test -s "target/$TARGET/release/otter"
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -218,6 +206,6 @@ jobs:
           gh release view "$tag" >/dev/null 2>&1 || \
             gh release create "$tag" --verify-tag --draft \
               --title "Otter $tag" --generate-notes \
-              --notes '桌面 GUI 版。请安装包含 ffmpeg 和 ffprobe 的 FFmpeg，DEB 已声明系统依赖。Windows 未签名，macOS 未签名。' || \
+              --notes '桌面 GUI 版。请安装包含 ffmpeg 和 ffprobe 的 FFmpeg，DEB/RPM 已声明系统依赖。Windows 未签名，macOS 未签名。' || \
             gh release view "$tag" >/dev/null
           gh release upload "$tag" otter-* SHA256SUMS-macos --clobber

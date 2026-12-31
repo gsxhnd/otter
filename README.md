@@ -10,13 +10,13 @@
 | --- | --- | --- |
 | Windows | `-setup.exe`（NSIS）或 `.zip` 便携包 | 安装 FFmpeg，将包含 `ffmpeg.exe` 和 `ffprobe.exe` 的目录加入 `PATH` |
 | macOS 13+（Apple 芯片 / Intel） | `.dmg`，将 Otter 拖入「应用程序」 | 可用 `brew install ffmpeg`，从访达启动也会查找 `/opt/homebrew/bin` 和 `/usr/local/bin` |
-| Linux（glibc 2.35+） | `.deb` 或 `.tar.gz` 便携包 | 使用 `sudo apt install ./包名.deb` 可安装依赖；便携版需自行安装 FFmpeg、桌面运行库和字体 |
+| Linux（glibc 2.35+） | `.deb`、`.rpm` 或 `.tar.gz` 便携包 | Debian/Ubuntu 用 `sudo apt install ./包名.deb`、Fedora/RHEL 用 `sudo dnf install ./包名.rpm`，安装包会声明系统依赖；便携版需自行安装 FFmpeg、桌面运行库和字体 |
 
 安装包不内置 FFmpeg。Linux 需要 X11 或 Wayland 桌面；中文字体可安装 `fonts-noto-cjk`，文件选择对话框需要 `xdg-desktop-portal`、`zenity` 或 `kdialog`。Windows 和 macOS 安装包均未签名，系统可能警告或阻止启动。
 
 ### 使用 GitHub Actions 打包
 
-[Release (Windows)](.github/workflows/release-windows.yml)、[Release (macOS)](.github/workflows/release-macos.yml)、[Release (Linux)](.github/workflows/release-linux.yml) 三个工作流参考 [CPUI 分发指南](https://cpui.io/zh-cn/guides/distribution/)，用 `cargo-packager` 打包。macOS 在 Ubuntu 上用 `macos-cross-action` 交叉编译 ARM64 和 Intel 两个架构，再组装 `.app` 并生成 `.dmg`（未签名）。
+[Release (Windows)](.github/workflows/release-windows.yml)、[Release (macOS)](.github/workflows/release-macos.yml)、[Release (Linux)](.github/workflows/release-linux.yml) 三个工作流参考 [CPUI 分发指南](https://cpui.io/zh-cn/guides/distribution/)，用 `cargo-packager` 打包（Linux 的 RPM 由 `rpmbuild` 按 `packaging/rpm/otter.spec` 生成）。macOS 在 Ubuntu 上用 `macos-cross-action` 交叉编译 ARM64 和 Intel 两个架构，再组装 `.app` 并生成 `.dmg`（未签名）。
 
 - **试打包**：在 GitHub 的 **Actions → Release (Windows / macOS / Linux) → Run workflow** 选择分支。完成后从 **Artifacts** 下载对应系统的产物，不创建 Release。
 - **准备发布**：更新根目录 `Cargo.toml` 的 `[workspace.package].version` 和 `Cargo.lock` 中 `otter`、`otter-gui` 的版本，提交后推送同版本的 `vX.Y.Z` 标签。三个工作流各自构建本系统的安装包，连同 `SHA256SUMS-<系统>` 上传到同一个 Release 草稿；某个系统失败时，修复后单独重跑该系统的工作流即可补齐。检查安装与启动后手动发布。

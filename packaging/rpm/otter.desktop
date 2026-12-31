@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Otter
+Comment=基于 FFmpeg 的视频批处理工具
+Exec=otter
+Categories=AudioVideo;Video;
+Terminal=false
