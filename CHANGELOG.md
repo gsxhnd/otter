@@ -1,7 +1,12 @@
 # CHANGELOG
 
-## 未发布
+## v0.2.2
 
+- CI: macOS 安装包改为在 Ubuntu 上用 `macos-cross-action` 交叉编译 ARM64 / Intel 两个架构并组装 `.app` / `.dmg`（不签名、不占用 macOS runner）；三个发布工作流移除标签与版本一致性校验，改从 `cargo metadata` 读取版本
+- REFACTOR: 移除 TUI，CLI 只保留 `--version` / `-V`；抽取独立 `otter-ffmpeg` crate（依赖方向 otter → otter-gui → otter-core → otter-ffmpeg）
+- REFACTOR: 存储从 SQLite + SeaORM 改为 JSON 分文件（`meta.json`、`presets.json`、`tasks/<id>.json` + `tasks/index.json`），原子写入，不迁移旧 `otter.db`
+- REFACTOR: 任务日志统一走 tracing，后台队列、ffprobe、帧预览与目录扫描改由 tokio runtime 执行
+- TEST: 侧栏动画快照测试按主题字号计算展开左边框，修复 Linux CI 失败
 - CHORE: 发布流水线按系统拆成 Windows / macOS / Linux 三个独立工作流，各自上传到同一个 Release 草稿；修复 `cargo-packager` 输出目录用相对路径时安装包落在 `crates/otter/package`、导致校验步骤找不到产物的问题
 - FIX: 数据库目录创建失败时，错误信息包含具体目录路径，便于定位权限或沙箱问题
 - REFACTOR: 默认数据目录改为 `~/.config/dev.newma.otter/`（`otter.db`、`shell.conf`），仍可用 `OTTER_DATA_DIR` / `OTTER_SHELL_CONFIG` 覆盖；不自动迁移旧的 `~/.config/otter/` 数据

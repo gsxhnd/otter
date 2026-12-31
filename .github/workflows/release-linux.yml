@@ -112,6 +112,6 @@ jobs:
           gh release view "$tag" >/dev/null 2>&1 || \
             gh release create "$tag" --verify-tag --draft \
               --title "Otter $tag" --generate-notes \
-              --notes '桌面 GUI 版。请安装包含 ffmpeg 和 ffprobe 的 FFmpeg，DEB 已声明系统依赖。Windows 未签名，macOS 仅作临时签名、未经公证。' || \
+              --notes '桌面 GUI 版。请安装包含 ffmpeg 和 ffprobe 的 FFmpeg，DEB 已声明系统依赖。Windows 和 macOS 均未签名。' || \
             gh release view "$tag" >/dev/null
           gh release upload "$tag" otter-* SHA256SUMS-linux --clobber
