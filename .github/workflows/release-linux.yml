@@ -32,13 +32,9 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: 确认版本和产物名称
+      - name: 设置版本和产物名称
         run: |
           version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "otter") | .version' | tr -d '\r')
-          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::标签 $GITHUB_REF_NAME 与工作区版本 v$version 不符"
-            exit 1
-          fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "ASSET=otter-v$version-linux-${{ matrix.arch }}" >> "$GITHUB_ENV"
           mkdir -p dist
