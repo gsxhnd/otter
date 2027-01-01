@@ -9,86 +9,33 @@ mod tree;
 
 use crate::app::{DELETE_FILE, Shell};
 use crate::components::{ghost_icon, primary_icon, search_input};
-use crate::engine::home_dir;
+use crate::engine::{expand_home, home_dir};
 use crate::i18n::tr;
 use crate::tf;
 use cpui::{IconName, Ui};
-use files::{FileAction, files_panel, workspace_footer};
+use files::{FileAction, FileEvents, files_panel, workspace_footer};
 use info::info_panel;
 use path_bar::{PathBarAction, path_bar};
 
 const FOLDER_DIALOG: &str = "workspace-folder-dialog";
 
-/// 用系统文件管理器打开目录：macOS `open`、Windows `explorer`、Linux `xdg-open`。
-pub(super) fn open_in_file_manager(
-    dir: &std::path::Path,
-    ui: &mut Ui<'_>,
-    lang: crate::i18n::Lang,
-) {
-    let (program, args): (&str, Vec<std::ffi::OsString>) = {
-        #[cfg(target_os = "macos")]
-        {
-            ("open", vec![dir.as_os_str().to_owned()])
-        }
-        #[cfg(target_os = "windows")]
-        {
-            ("explorer", vec![dir.as_os_str().to_owned()])
-        }
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            ("xdg-open", vec![dir.as_os_str().to_owned()])
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "windows", unix)))]
-        {
-            ("", Vec::new())
-        }
-    };
-    let result = if program.is_empty() {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "unsupported platform",
-        ))
-    } else {
-        std::process::Command::new(program)
-            .args(&args)
-            .spawn()
-            .map(|_| ())
-    };
-    match result {
-        Ok(()) => {
-            ui.toast(tr(lang, "已在文件管理器中打开", "Opened in file manager"))
-                .success();
-        }
-        Err(_) => {
-            ui.toast(tr(
-                lang,
-                "打开文件管理器失败",
-                "Could not open file manager",
-            ))
-            .danger();
-        }
-    }
-}
-
 impl Shell {
     pub(super) fn workspace_page(&mut self, ui: &mut Ui<'_>, layout: &super::chrome::PaneLayout) {
-        let lang = self.settings.lang;
         if let Some(paths) = ui.file_dialog_result(FOLDER_DIALOG)
             && let Some(path) = paths.first()
         {
             self.apply_workspace_path(ui, path.clone());
         }
-        let workspace = &self.engine.workspace_dir;
-        let workspace_display = workspace.to_string_lossy().into_owned();
-        if self.ws_dir_synced != *workspace {
-            self.ws_dir_synced.clone_from(workspace);
-            self.ws_dir_input.clone_from(&workspace_display);
-        }
-        let checked = self
-            .files
-            .iter()
-            .filter(|file| file.selected && !file.product)
-            .count();
+        self.workspace_toolbar(ui, layout);
+        let events = self.workspace_panels(ui, layout.width);
+        workspace_footer(ui, self.settings.lang, events.file_count, &self.workspace);
+        self.handle_file_events(ui, events);
+    }
+
+    fn workspace_toolbar(&mut self, ui: &mut Ui<'_>, layout: &super::chrome::PaneLayout) {
+        let lang = self.settings.lang;
+        let workspace = &mut self.workspace;
+        let checked = workspace.selected_sources().count();
         let new_label = if checked > 0 {
             tf!(
                 lang,
@@ -102,28 +49,25 @@ impl Shell {
         let mut path_action = PathBarAction::None;
         let mut extract = false;
         let mut create = false;
-        let can_extract = self
-            .ws_cursor
-            .and_then(|index| self.files.get(index))
-            .is_some_and(|file| !file.product);
+        let can_extract = workspace.focused_source().is_some();
         self.settings_dirty |= layout.toolbar(ui, &mut self.settings, |ui| {
             path_action = path_bar(
                 ui,
                 lang,
-                workspace,
+                &self.engine.workspace_dir,
                 home_dir().as_deref(),
-                &mut self.ws_dir_input,
+                &mut workspace.dir_input,
             );
             ui.row()
                 .w(if width < 1100.0 { 145.0 } else { 176.0 })
                 .children(|ui| {
                     search_input(
                         ui,
-                        &mut self.ws_query,
+                        &mut workspace.query,
                         tr(lang, "筛选文件…", "Filter files…"),
                     );
                 });
-            let (icon, label) = if self.ws_show_info {
+            let (icon, label) = if workspace.show_info {
                 (
                     IconName::PanelRight,
                     tr(lang, "收起文件信息", "Hide file information"),
@@ -135,7 +79,7 @@ impl Shell {
                 )
             };
             if ghost_icon(ui, icon, label) {
-                self.ws_show_info = !self.ws_show_info;
+                workspace.show_info = !workspace.show_info;
             }
             let label = tr(lang, "提取当前文件", "Extract from current file");
             extract = ui
@@ -149,141 +93,132 @@ impl Shell {
                 .clicked();
             create = primary_icon(ui, IconName::Plus, &new_label);
         });
-        match path_action {
+        self.handle_path_action(ui, path_action);
+        if create {
+            self.open_new_task(ui, None);
+        }
+        if extract {
+            self.open_extract_task(ui, None);
+        }
+    }
+
+    fn handle_path_action(&mut self, ui: &mut Ui<'_>, action: PathBarAction) {
+        let lang = self.settings.lang;
+        match action {
             PathBarAction::None => {}
             PathBarAction::Refresh => {
                 self.engine.rescan_workspace();
-                self.ws_expanded.clear();
-                self.sync_files();
+                self.workspace.reset_tree(&self.engine);
                 ui.request_repaint();
             }
-            PathBarAction::Jump(path) => {
-                self.apply_workspace_path(ui, path);
-            }
+            PathBarAction::Jump(path) => self.apply_workspace_path(ui, path),
             PathBarAction::Apply => {
-                self.apply_workspace_dir(ui);
+                let input = self.workspace.dir_input.trim();
+                if !input.is_empty() {
+                    self.apply_workspace_path(ui, expand_home(input));
+                }
             }
-            PathBarAction::Reset => self.ws_dir_input = workspace_display.clone(),
+            PathBarAction::Reset => {
+                self.workspace.dir_input = self.engine.workspace_dir.to_string_lossy().into_owned();
+            }
             PathBarAction::ChooseFolder => ui.show_file_dialog(
                 FOLDER_DIALOG,
                 cpui::FileDialog::open_folder()
                     .title(tr(lang, "选择工作区文件夹", "Choose workspace folder"))
                     .directory(self.engine.workspace_dir.clone()),
             ),
-            PathBarAction::OpenFolder => open_in_file_manager(&self.engine.workspace_dir, ui, lang),
+            PathBarAction::OpenFolder => {
+                super::open_in_file_manager(&self.engine.workspace_dir, ui, lang)
+            }
             PathBarAction::CopyPath => {
-                ui.copy_text(workspace_display);
+                ui.copy_text(self.engine.workspace_dir.to_string_lossy().into_owned());
                 ui.toast(tr(lang, "已复制工作区路径", "Workspace path copied"))
                     .success();
             }
         }
+    }
 
-        let mut events = files::FileEvents::default();
-        let content_width = layout.width;
-        let maximum = (content_width - 360.0).clamp(248.0, 430.0);
-        let default_width = if width < 1100.0 {
-            272.0
-        } else if width >= 1380.0 {
-            332.0
-        } else {
-            300.0
+    fn workspace_panels(&mut self, ui: &mut Ui<'_>, width: f32) -> FileEvents {
+        let workspace = &self.workspace;
+        let render_list = |ui: &mut Ui<'_>, width| {
+            files_panel(ui, workspace, &self.engine, &self.settings, width)
         };
-        let mut info_width = self.ws_info_width.unwrap_or(default_width).min(maximum);
-        let list_width = content_width - if self.ws_show_info { info_width } else { 0.0 };
-        let show_info = self.ws_show_info;
-        let render_list = |ui: &mut Ui<'_>, expanded: &mut _| {
-            files_panel(
-                ui,
-                lang,
-                &self.engine.workspace_dir,
-                &self.engine.workspace_dirs,
-                &self.files,
-                &self.engine.probes,
-                &self.ws_query,
-                self.settings.show_products,
-                expanded,
-                self.ws_cursor,
-                self.ws_anchor,
-                list_width,
-                self.settings.compact,
-            )
-        };
-        if show_info {
-            let before = info_width;
-            ui.row().fill().min_h(0).children(|ui| {
-                let cursor = std::cell::Cell::new(self.ws_cursor);
-                ui.resizable(&mut info_width)
-                    .size_second()
-                    .min(248.0)
-                    .max(maximum)
-                    .min_rest(360.0)
-                    .first(|ui| {
-                        events = render_list(ui, &mut self.ws_expanded);
-                        cursor.set(events.cursor);
-                    })
-                    .second(|ui| {
-                        info_panel(
-                            ui,
-                            lang,
-                            cursor.get().and_then(|index| self.files.get(index)),
-                            &self.engine,
-                        )
-                    });
-            });
-            if (before - info_width).abs() > f32::EPSILON {
-                self.ws_info_width = Some(info_width);
-            }
-        } else {
-            events = render_list(ui, &mut self.ws_expanded);
+        if !workspace.show_info {
+            return render_list(ui, width);
         }
-        workspace_footer(ui, lang, events.file_count, &self.files);
-        self.ws_anchor = events.anchor;
-        if events.tree_changed || self.ws_cursor != events.cursor || !events.toggles.is_empty() {
-            self.ws_cursor = events.cursor;
+
+        let maximum = (width - 360.0).clamp(248.0, 430.0);
+        let default_width = match ui.window_size().0 {
+            w if w < 1100.0 => 272.0,
+            w if w >= 1380.0 => 332.0,
+            _ => 300.0,
+        };
+        let before = workspace.info_width.unwrap_or(default_width).min(maximum);
+        let mut info_width = before;
+        let mut events = FileEvents::default();
+        // 右栏在同一帧使用左栏刚选中的文件。
+        let cursor = std::cell::Cell::new(workspace.cursor);
+        ui.row().fill().min_h(0).children(|ui| {
+            ui.resizable(&mut info_width)
+                .size_second()
+                .min(248.0)
+                .max(maximum)
+                .min_rest(360.0)
+                .first(|ui| {
+                    events = render_list(ui, width - before);
+                    cursor.set(events.cursor);
+                })
+                .second(|ui| {
+                    let file = cursor.get().and_then(|index| workspace.files.get(index));
+                    info_panel(ui, self.settings.lang, file, &self.engine)
+                });
+        });
+        if (before - info_width).abs() > f32::EPSILON {
+            self.workspace.info_width = Some(info_width);
+        }
+        events
+    }
+
+    fn handle_file_events(&mut self, ui: &mut Ui<'_>, events: FileEvents) {
+        let workspace = &mut self.workspace;
+        workspace.anchor = events.anchor;
+        if workspace.cursor != events.cursor || !events.toggles.is_empty() {
+            workspace.cursor = events.cursor;
             for (index, checked) in events.toggles {
-                self.files[index].selected = checked;
+                workspace.files[index].selected = checked;
             }
             ui.request_repaint();
         }
-        if let Some(path) = events.enter {
-            self.apply_workspace_path(ui, path);
-            return;
-        }
-        if let Some(path) = events.expand {
-            if self.engine.load_workspace_dir(&path) {
-                self.sync_files();
+        // 目录变动会改变文件索引，等下一帧再按新列表请求探测。
+        match events.action {
+            Some(FileAction::EnterDir(path)) => return self.apply_workspace_path(ui, path),
+            Some(FileAction::ToggleDir(path)) => {
+                workspace.toggle_dir(&mut self.engine, path);
+                ui.request_repaint();
+                return;
             }
-            ui.request_repaint();
-            return;
-        }
-        if let Some((index, action)) = events.menu
-            && let Some(path) = self.files.get(index).map(|file| file.path.clone())
-        {
-            match action {
-                FileAction::CreateTask => self.open_new_task_for(ui, &path),
-                FileAction::ExtractTask => self.open_extract_task_for(ui, &path),
-                FileAction::Delete => {
-                    self.ws_delete_target = Some(path);
-                    ui.open_dialog(DELETE_FILE);
-                }
+            Some(FileAction::CreateTask(path)) => self.open_new_task(ui, Some(&path)),
+            Some(FileAction::ExtractTask(path)) => self.open_extract_task(ui, Some(&path)),
+            Some(FileAction::Delete(path)) => {
+                workspace.delete_target = Some(path);
+                ui.open_dialog(DELETE_FILE);
             }
+            None => {}
         }
-        if create {
-            self.open_new_task(ui);
-        }
-        if extract {
-            self.open_extract_task(ui);
-        }
-        if let Some(file) = self.ws_cursor.and_then(|index| self.files.get(index)) {
+
+        self.probe_visible_files(ui, events.visible);
+    }
+
+    fn probe_visible_files(&mut self, ui: &mut Ui<'_>, visible: Vec<usize>) {
+        // 探测并发数有限，优先处理预览中的文件。
+        if let Some(file) = self.workspace.focused_file() {
             self.engine.request_probe(&file.path);
-            if show_info {
+            if self.workspace.show_info {
                 self.engine.request_preview(&file.path);
             }
         }
-        for index in events.visible {
-            if let Some(file) = self.files.get(index) {
-                self.engine.request_probe(&file.path);
-            }
+        for index in visible {
+            self.engine.request_probe(&self.workspace.files[index].path);
         }
         if self.engine.background_pending() {
             ui.request_repaint_after(std::time::Duration::from_millis(100));

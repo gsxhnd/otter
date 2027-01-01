@@ -70,15 +70,12 @@ pub struct Engine {
     probe_tx: mpsc::Sender<ProbeResult>,
     probe_rx: mpsc::Receiver<ProbeResult>,
     log_rx: mpsc::Receiver<TaskLogEvent>,
-    /// 新建/修改任务构建期间发出的日志，任务落地后再写入快照。
-    pending_logs: HashMap<String, Vec<TaskLogEvent>>,
     /// 最近一次操作的结果说明，界面在状态区展示。
     pub status: String,
 }
 
 impl Engine {
     pub fn new(store: Store) -> Self {
-        logging::init();
         let (events_tx, events_rx) = mpsc::channel();
         let (probe_tx, probe_rx) = mpsc::channel();
         let log_rx = logging::subscribe();
@@ -100,7 +97,6 @@ impl Engine {
             probe_tx,
             probe_rx,
             log_rx,
-            pending_logs: HashMap::new(),
             status: String::new(),
         };
         engine.reload();
@@ -110,13 +106,16 @@ impl Engine {
     pub fn reload(&mut self) {
         match self.store.list_tasks() {
             Ok(mut tasks) => {
+                // 沿用运行中的任务及其未落盘的进度和日志，顺序以存储中的索引为准。
+                let mut active: HashMap<_, _> = self
+                    .tasks
+                    .drain(..)
+                    .filter(|task| self.runs.contains_key(&task.id))
+                    .map(|task| (task.id.clone(), task))
+                    .collect();
                 for task in &mut tasks {
-                    if let Some(active) = self
-                        .tasks
-                        .iter()
-                        .find(|active| active.id == task.id && self.runs.contains_key(&active.id))
-                    {
-                        *task = active.clone();
+                    if let Some(running) = active.remove(&task.id) {
+                        *task = running;
                     } else {
                         task.restore();
                     }
@@ -151,10 +150,12 @@ impl Engine {
         !self.probing.is_empty() || self.frame_preview.is_pending()
     }
 
-    /// 把指定任务写回存储。先结束对任务的可变借用，再访问 store。
+    /// 执行事件已生效，保存失败时保留最新进度并记录错误。
     fn persist(&self, task_id: &str) {
-        if let Some(task) = self.tasks.iter().find(|task| task.id == task_id) {
-            let _ = self.store.save_task(task);
+        if let Some(task) = self.task(task_id)
+            && let Err(error) = self.store.save_task(task)
+        {
+            tracing::warn!(task_id, %error, "保存任务进度失败");
         }
     }
 

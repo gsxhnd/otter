@@ -60,8 +60,6 @@ impl Engine {
         let _ = self
             .store
             .set_meta("workspaceDir", &self.workspace_dir.to_string_lossy());
-        self.probes.clear();
-        self.probe_errors.clear();
         self.rescan_workspace();
         true
     }

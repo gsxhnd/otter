@@ -5,6 +5,7 @@ use otter_core::logging;
 use otter_core::model::{LogLevel, Status, Task};
 use otter_core::plan::subtitle::SubtitlePattern;
 use otter_core::plan::{TaskPlan, VideoBatch};
+use otter_core::store::StoreError;
 use otter_ffmpeg::command::{BatchTarget, PlannedJob, build_extract_command};
 use otter_ffmpeg::model::{ExtractOption, Preset, SubtitleGroup, VideoBatchOption};
 
@@ -35,49 +36,46 @@ impl Engine {
         edit_id: Option<&str>,
         build: impl FnOnce(String, &[Preset]) -> Result<Task, String>,
     ) -> Result<String, String> {
-        self.drain_task_logs();
-        let (id, index) = if let Some(id) = edit_id {
-            let index = self
-                .tasks
-                .iter()
-                .position(|task| task.id == id)
-                .ok_or_else(|| "任务不存在".to_string())?;
-            if self.is_running(id) || self.tasks[index].status == Status::Running {
+        self.drain_task_logs(None);
+        let index = edit_id.map(|id| self.task_index(id)).transpose()?;
+        if let Some(index) = index {
+            let task = &self.tasks[index];
+            if self.is_running(&task.id) || task.status == Status::Running {
                 return Err("任务正在执行，无法修改".into());
             }
-            (id.to_owned(), Some(index))
+        }
+        let id = edit_id.map_or_else(Self::next_id, str::to_owned);
+        let task = build(id.clone(), &self.presets)?;
+        self.save_snapshot(index, task)
+            .map_err(|error| format!("保存任务失败：{error}"))?;
+        self.status = if index.is_some() {
+            format!("已更新任务 {id}")
         } else {
-            (Self::next_id(), None)
+            format!("已创建任务 {id}")
         };
-        // 修改任务时先移出旧快照，构建期间发出的日志会进入 pending 并写到新快照。
-        let mut old = index.map(|index| self.tasks.remove(index));
-        let mut task = match build(id.clone(), &self.presets) {
-            Ok(task) => task,
-            Err(error) => {
-                if let (Some(index), Some(old)) = (index, old.take()) {
-                    self.tasks.insert(index, old);
-                }
-                return Err(error);
-            }
-        };
-        self.drain_task_logs();
-        for event in self.pending_logs.remove(&id).unwrap_or_default() {
-            event.apply(&mut task);
-        }
-        if let Err(error) = self.store.save_task(&task) {
-            if let (Some(index), Some(old)) = (index, old.take()) {
-                self.tasks.insert(index, old);
-            }
-            return Err(format!("保存任务失败：{error}"));
-        }
-        if let Some(index) = index {
-            self.tasks.insert(index, task);
-            self.status = format!("已更新任务 {id}");
-        } else {
-            self.tasks.push(task);
-            self.status = format!("已创建任务 {id}");
-        }
         Ok(id)
+    }
+
+    /// 新建、编辑和启动都先保存候选快照，写入成功后再替换界面中的版本。
+    pub(super) fn save_snapshot(
+        &mut self,
+        index: Option<usize>,
+        mut task: Task,
+    ) -> Result<(), StoreError> {
+        self.drain_task_logs(Some(&mut task));
+        self.store.save_task(&task)?;
+        match index {
+            Some(index) => self.tasks[index] = task,
+            None => self.tasks.push(task),
+        }
+        Ok(())
+    }
+
+    pub(super) fn task_index(&self, id: &str) -> Result<usize, String> {
+        self.tasks
+            .iter()
+            .position(|task| task.id == id)
+            .ok_or_else(|| "任务不存在".to_string())
     }
 
     fn next_id() -> String {
@@ -96,9 +94,7 @@ impl Engine {
             .delete_task(task_id)
             .map_err(|error| format!("删除任务失败：{error}"))?;
         self.tasks.retain(|task| task.id != task_id);
-        self.pending_logs.remove(task_id);
         if let Some(run) = self.runs.remove(task_id) {
-            run.handle.stop();
             run.handle.join();
         }
         self.status = format!("已删除任务 {task_id}");
@@ -110,11 +106,11 @@ impl Engine {
         if title.is_empty() {
             return Err("任务名称不能为空".into());
         }
-        let Some(task) = self.task_mut(task_id) else {
-            return Err("任务不存在".into());
-        };
-        task.title = title.to_string();
-        self.persist(task_id);
+        let index = self.task_index(task_id)?;
+        let mut task = self.tasks[index].clone();
+        title.clone_into(&mut task.title);
+        self.save_snapshot(Some(index), task)
+            .map_err(|error| format!("重命名任务失败：{error}"))?;
         self.status = format!("已重命名为「{title}」");
         Ok(())
     }

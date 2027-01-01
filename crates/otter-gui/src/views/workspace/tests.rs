@@ -50,7 +50,7 @@ impl Workspace {
         let mut ctx = Context::new(themes(&settings).0);
         let mut shell = Shell::with_settings(engine, settings);
         shell.page = Page::Workspace;
-        shell.ws_show_info = false;
+        shell.workspace.show_info = false;
         let mut target = Offscreen::new(1180.0, 760.0, 1.0).unwrap();
         ctx.frame(&mut target, &mut shell);
         Self { shell, ctx, target }
@@ -75,6 +75,7 @@ impl Workspace {
 
     fn selected(&self) -> Vec<&str> {
         self.shell
+            .workspace
             .files
             .iter()
             .filter(|file| file.selected)
@@ -121,7 +122,7 @@ fn row_shortcuts_follow_filter_and_preserve_other_checks() {
     let mut app = Workspace::new("filter");
     app.ctx.input.command = true;
     app.click(NAME, row(6));
-    app.shell.ws_query = "-v".into();
+    app.shell.workspace.query = "-v".into();
     app.frame();
     app.click(NAME, row(0));
     assert_eq!(app.selected(), ["5.mp4"]);
@@ -147,7 +148,7 @@ fn path_click_replaces_address_and_parent_button_returns_to_workspace() {
     app.frame();
     app.ctx.input.text = child.to_string_lossy().into_owned();
     app.frame();
-    assert_eq!(app.shell.ws_dir_input, child.to_string_lossy());
+    assert_eq!(app.shell.workspace.dir_input, child.to_string_lossy());
     app.ctx.input.push_key(cpui::Key::Enter);
     app.frame();
     assert_eq!(app.shell.engine.workspace_dir, child);
@@ -294,4 +295,37 @@ fn extract_dialog_keeps_validation_errors_open_and_closes_on_escape() {
     app.ctx.input.push_shortcut(Shortcut::command('a'));
     app.frame();
     assert_eq!(app.selected().len(), 5);
+}
+
+#[test]
+fn refreshing_the_current_directory_resets_a_rejected_path() {
+    let mut app = Workspace::new("retry-path");
+    let root = app.shell.engine.workspace_dir.clone();
+    app.ctx.input.push_shortcut(Shortcut::command('l'));
+    app.frame();
+    let rejected = root.join("missing").to_string_lossy().into_owned();
+    app.ctx.input.text = rejected.clone();
+    app.frame();
+    app.ctx.input.push_key(cpui::Key::Enter);
+    app.frame();
+    assert_eq!(app.shell.engine.workspace_dir, root);
+    assert_eq!(app.shell.workspace.dir_input, rejected);
+
+    app.click(267.0, 33.0);
+    assert_eq!(app.shell.workspace.dir_input, root.to_string_lossy());
+}
+
+#[test]
+fn a_filtered_directory_keeps_the_selection_when_the_filter_clears() {
+    let mut app = Workspace::new("filter-branch");
+    app.click(NAME, row(0));
+    app.click(CHECK, row(1));
+    app.click(NAME, row(0));
+    app.shell.workspace.query = "a.mp4".into();
+    app.frame();
+    assert_eq!(app.shell.workspace.focused_source().unwrap().name, "a.mp4");
+    app.shell.workspace.query.clear();
+    app.frame();
+    assert!(app.shell.workspace.expanded.is_empty());
+    assert_eq!(app.selected(), ["a.mp4"]);
 }

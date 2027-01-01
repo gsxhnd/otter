@@ -58,10 +58,10 @@ impl Shell {
             self.open_settings(ui);
         }
         if ui.shortcut_pressed(Shortcut::command('n')) {
-            self.open_new_task(ui);
+            self.open_new_task(ui, None);
         }
         if ui.shortcut_pressed(Shortcut::command('e')) {
-            self.open_extract_task(ui);
+            self.open_extract_task(ui, None);
         }
         if ui.shortcut_pressed(Shortcut::command('r')) {
             self.refresh();

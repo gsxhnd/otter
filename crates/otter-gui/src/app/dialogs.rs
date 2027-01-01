@@ -3,8 +3,8 @@ use std::path::Path;
 use cpui::Ui;
 use otter_core::model::Status;
 
-use crate::i18n::tr;
-use crate::model::{ExtractDraft, FormSnapshot, TaskDraft};
+use crate::i18n::{Lang, tr};
+use crate::model::{ExtractDraft, FormSnapshot, Page, TaskDraft};
 use crate::tf;
 use crate::views::settings::shortcut_list;
 use crate::views::sheets::{FormAction, SubmitMode, TaskDialog, extract_form, new_task_form};
@@ -13,60 +13,50 @@ use super::{
     DELETE_FILE, DELETE_PRESET, DELETE_TASK, EXTRACT_TASK, NEW_TASK, RENAME_TASK, SHORTCUTS, Shell,
 };
 
+fn confirm_delete(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    key: &str,
+    title: String,
+    description: &str,
+) -> bool {
+    ui.alert_dialog(key, title)
+        .description(description)
+        .cancel(tr(lang, "取消", "Cancel"))
+        .confirm(tr(lang, "删除", "Delete"))
+        .danger()
+        .confirmed()
+}
+
 impl Shell {
-    pub fn open_new_task(&mut self, ui: &mut Ui<'_>) {
-        let workspace = self.engine.workspace_dir.to_string_lossy().into_owned();
-        let output = self
-            .engine
-            .workspace_dir
-            .join("result")
-            .to_string_lossy()
-            .into_owned();
-        self.draft = TaskDraft::new(&workspace, &output);
-        if self.page == crate::model::Page::Workspace {
-            self.draft.checked_files.extend(
-                self.files
-                    .iter()
-                    .filter(|file| file.selected && !file.product)
-                    .map(|file| file.path.clone()),
-            );
+    /// 右键指定的源文件优先；从工作区工具栏新建时才采用勾选清单。
+    pub fn open_new_task(&mut self, ui: &mut Ui<'_>, source: Option<&Path>) {
+        self.draft = TaskDraft::for_workspace(&self.engine.workspace_dir, source);
+        if source.is_none() && self.page == Page::Workspace {
+            self.draft.checked_files = self
+                .workspace
+                .selected_sources()
+                .map(|file| file.path.clone())
+                .collect();
         }
-        self.form_error.clear();
-        self.edit_target = None;
-        ui.open_dialog(NEW_TASK);
+        self.open_create_dialog(ui, NEW_TASK);
     }
 
-    /// 用工作区里某个文件作为任务源打开新建任务。
-    pub fn open_new_task_for(&mut self, ui: &mut Ui<'_>, source: &Path) {
-        let output = self
-            .engine
-            .workspace_dir
-            .join("result")
-            .to_string_lossy()
-            .into_owned();
-        self.draft = TaskDraft::new(&source.to_string_lossy(), &output);
-        self.form_error.clear();
-        self.edit_target = None;
-        ui.open_dialog(NEW_TASK);
-    }
-
-    pub fn open_extract_task(&mut self, ui: &mut Ui<'_>) {
-        let source = (self.page == crate::model::Page::Workspace)
-            .then_some(self.ws_cursor)
-            .flatten()
-            .and_then(|index| self.files.get(index))
-            .filter(|file| !file.product)
-            .map(|file| file.path.clone())
-            .unwrap_or_default();
-        self.open_extract_task_for(ui, &source);
-    }
-
-    /// 用指定文件作为提取源；路径为空时表单留空等待用户填写。
-    pub fn open_extract_task_for(&mut self, ui: &mut Ui<'_>, source: &Path) {
+    pub fn open_extract_task(&mut self, ui: &mut Ui<'_>, source: Option<&Path>) {
+        let focused = self
+            .workspace
+            .focused_source()
+            .filter(|_| self.page == Page::Workspace)
+            .map(|file| file.path.as_path());
+        let source = source.or(focused).unwrap_or_else(|| Path::new(""));
         self.extract = ExtractDraft::new(&source.to_string_lossy());
+        self.open_create_dialog(ui, EXTRACT_TASK);
+    }
+
+    fn open_create_dialog(&mut self, ui: &mut Ui<'_>, key: &'static str) {
         self.form_error.clear();
         self.edit_target = None;
-        ui.open_dialog(EXTRACT_TASK);
+        ui.open_dialog(key);
     }
 
     /// 用任务保存的表单快照重新打开表单；正在执行或没有快照时给出提示。
@@ -248,62 +238,51 @@ impl Shell {
                 });
             });
         }
-        if cancel {
-            ui.close_dialog(RENAME_TASK);
-            self.rename_target = None;
-        }
-        if ui.dialog_dismissed(RENAME_TASK) {
-            self.rename_target = None;
-        }
-        if save {
-            if let Some(id) = self.rename_target.clone() {
-                let name = self.rename_text.trim().to_string();
-                match self.engine.rename(&id, &name) {
-                    Ok(()) => {
-                        ui.toast(tr(lang, "已重命名任务", "Task renamed")).success();
-                    }
-                    Err(error) => {
-                        ui.toast(error).danger();
-                    }
+        if save && let Some(id) = self.rename_target.as_deref() {
+            match self.engine.rename(id, &self.rename_text) {
+                Ok(()) => {
+                    ui.toast(tr(lang, "已重命名任务", "Task renamed")).success();
+                }
+                Err(error) => {
+                    ui.toast(error).danger();
                 }
             }
+        }
+        if cancel || save {
             ui.close_dialog(RENAME_TASK);
+        }
+        if cancel || save || ui.dialog_dismissed(RENAME_TASK) {
             self.rename_target = None;
         }
     }
 
     fn delete_task_dialog(&mut self, ui: &mut Ui<'_>) {
-        let Some(id) = self.delete_target.clone() else {
+        let Some(id) = self.delete_target.as_deref() else {
             return;
         };
         let lang = self.settings.lang;
         let title = self
             .engine
-            .task(&id)
-            .map(|task| task.title.clone())
-            .unwrap_or_else(|| tr(lang, "任务", "Task").to_string());
-        let confirmed = ui
-            .alert_dialog(
-                DELETE_TASK,
-                tf!(lang, "删除任务「{title}」？", "Delete task “{title}”?"),
-            )
-            .description(tr(
+            .task(id)
+            .map(|task| task.title.as_str())
+            .unwrap_or(tr(lang, "任务", "Task"));
+        let confirmed = confirm_delete(
+            ui,
+            lang,
+            DELETE_TASK,
+            tf!(lang, "删除任务「{title}」？", "Delete task “{title}”?"),
+            tr(
                 lang,
                 "任务记录和子任务进度会从列表与数据库中移除；已经生成的输出文件不会被删除。",
                 "The task record and subtask progress are removed from the list and database; generated output files are kept.",
-            ))
-            .cancel(tr(lang, "取消", "Cancel"))
-            .confirm(tr(lang, "删除", "Delete"))
-            .danger()
-            .confirmed();
+            ),
+        );
         if confirmed {
+            let result = self.engine.delete(id);
             self.delete_target = None;
-            match self.engine.delete(&id) {
+            match result {
                 Ok(()) => {
-                    self.selected_subtask = None;
-                    if self.selected_task >= self.engine.tasks.len() {
-                        self.selected_task = self.engine.tasks.len().saturating_sub(1);
-                    }
+                    self.queue.reconcile(self.engine.tasks.len());
                     ui.toast(tr(lang, "任务已删除", "Task deleted")).success();
                 }
                 Err(error) => {
@@ -324,22 +303,19 @@ impl Shell {
             .engine
             .presets
             .get(index)
-            .map(|preset| preset.name.clone())
-            .unwrap_or_else(|| tr(lang, "预设", "Preset").to_string());
-        let confirmed = ui
-            .alert_dialog(
-                DELETE_PRESET,
-                tf!(lang, "删除预设「{name}」？", "Delete preset “{name}”?"),
-            )
-            .description(tr(
+            .map(|preset| preset.name.as_str())
+            .unwrap_or(tr(lang, "预设", "Preset"));
+        let confirmed = confirm_delete(
+            ui,
+            lang,
+            DELETE_PRESET,
+            tf!(lang, "删除预设「{name}」？", "Delete preset “{name}”?"),
+            tr(
                 lang,
                 "仅删除这条预设配置；使用该预设的历史任务记录不受影响。",
                 "Only this preset is removed; historical task records are unaffected.",
-            ))
-            .cancel(tr(lang, "取消", "Cancel"))
-            .confirm(tr(lang, "删除", "Delete"))
-            .danger()
-            .confirmed();
+            ),
+        );
         if confirmed {
             self.delete_preset_target = None;
             if index < self.engine.presets.len() {
@@ -362,7 +338,7 @@ impl Shell {
     }
 
     fn delete_file_dialog(&mut self, ui: &mut Ui<'_>) {
-        let Some(path) = self.ws_delete_target.clone() else {
+        let Some(path) = self.workspace.delete_target.as_deref() else {
             return;
         };
         let lang = self.settings.lang;
@@ -370,25 +346,23 @@ impl Shell {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.to_string_lossy().into_owned());
-        let confirmed = ui
-            .alert_dialog(
-                DELETE_FILE,
-                tf!(lang, "删除文件「{name}」？", "Delete file “{name}”?"),
-            )
-            .description(tr(
+        let confirmed = confirm_delete(
+            ui,
+            lang,
+            DELETE_FILE,
+            tf!(lang, "删除文件「{name}」？", "Delete file “{name}”?"),
+            tr(
                 lang,
                 "文件会从磁盘上删除，无法恢复。",
                 "The file is removed from disk and cannot be recovered.",
-            ))
-            .cancel(tr(lang, "取消", "Cancel"))
-            .confirm(tr(lang, "删除", "Delete"))
-            .danger()
-            .confirmed();
+            ),
+        );
         if confirmed {
-            self.ws_delete_target = None;
-            match self.engine.delete_workspace_file(&path) {
+            let result = self.engine.delete_workspace_file(path);
+            self.workspace.delete_target = None;
+            match result {
                 Ok(()) => {
-                    self.sync_files();
+                    self.workspace.sync_files(&self.engine);
                     ui.toast(tf!(lang, "已删除「{name}」", "Deleted “{name}”"))
                         .success();
                 }
@@ -397,7 +371,7 @@ impl Shell {
                 }
             }
         } else if ui.dialog_dismissed(DELETE_FILE) {
-            self.ws_delete_target = None;
+            self.workspace.delete_target = None;
         }
     }
 

@@ -106,6 +106,28 @@ fn move_active(active: Option<usize>, len: usize, down: bool) -> Option<usize> {
     })
 }
 
+fn jump_button(
+    ui: &mut Ui<'_>,
+    icon: IconName,
+    label: &str,
+    target: Option<&Path>,
+) -> Option<PathBuf> {
+    if ui
+        .button(label)
+        .small()
+        .icon(icon)
+        .ghost()
+        .icon_only()
+        .disabled(target.is_none())
+        .tooltip(label)
+        .clicked()
+    {
+        target.map(Path::to_path_buf)
+    } else {
+        None
+    }
+}
+
 pub(super) fn path_bar(
     ui: &mut Ui<'_>,
     lang: Lang,
@@ -132,36 +154,24 @@ pub(super) fn path_bar(
                 action = PathBarAction::ChooseFolder;
             }
             let parent = dir.parent().filter(|path| !path.as_os_str().is_empty());
-            let up = tr(lang, "返回上级目录", "Go to parent folder");
-            if ui
-                .button(up)
-                .small()
-                .icon(IconName::ArrowUp)
-                .ghost()
-                .icon_only()
-                .disabled(parent.is_none())
-                .tooltip(up)
-                .clicked()
-                && let Some(path) = parent
-            {
-                action = PathBarAction::Jump(path.to_path_buf());
+            if let Some(path) = jump_button(
+                ui,
+                IconName::ArrowUp,
+                tr(lang, "返回上级目录", "Go to parent folder"),
+                parent,
+            ) {
+                action = PathBarAction::Jump(path);
             }
             if refresh_icon(ui, tr(lang, "刷新当前目录", "Refresh folder")) {
                 action = PathBarAction::Refresh;
             }
-            let label = tr(lang, "返回用户主目录", "Go to home folder");
-            if ui
-                .button(label)
-                .small()
-                .icon(IconName::Home)
-                .ghost()
-                .icon_only()
-                .disabled(home.is_none())
-                .tooltip(label)
-                .clicked()
-                && let Some(path) = home
-            {
-                action = PathBarAction::Jump(path.to_path_buf());
+            if let Some(path) = jump_button(
+                ui,
+                IconName::Home,
+                tr(lang, "返回用户主目录", "Go to home folder"),
+                home,
+            ) {
+                action = PathBarAction::Jump(path);
             }
             if state.editing {
                 let edit = edit_path(ui, lang, dir, input, &dir.to_string_lossy(), &mut state);

@@ -4,31 +4,150 @@ mod detail;
 mod list;
 mod subtask;
 
-use crate::app::{DELETE_TASK, Shell};
+use crate::app::{DELETE_TASK, RENAME_TASK, Shell};
 use crate::components::{ghost_icon, primary_icon, search_input};
-use crate::i18n::tr;
+use crate::i18n::{Lang, tr};
 use cpui::{IconName, Ui};
-use detail::{DetailAction, queue_detail};
-use list::{QueueRowAction, empty_queue, queue_filters, queue_list, visible_tasks};
-use otter_core::model::Task;
+use list::{empty_queue, queue_filters, queue_list, visible_tasks};
+use otter_core::model::Status;
 use otter_ffmpeg::command::format_command;
 use std::path::Path;
 
+#[derive(Clone, Copy)]
+enum TaskAction {
+    Select,
+    Primary,
+    Edit,
+    Rename,
+    Rerun,
+    CopyCmd,
+    Delete,
+    OpenOutput,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TaskMenu {
+    Row,
+    Detail,
+}
+
+/// 详情页把等待中、失败任务的编辑入口放在主按钮旁。
+fn show_edit_button(status: Status) -> bool {
+    matches!(status, Status::Queued | Status::Failed)
+}
+
+fn task_menu(ui: &mut Ui<'_>, lang: Lang, status: Status, menu: TaskMenu) -> Option<TaskAction> {
+    let running = status == Status::Running;
+    let mut action = None;
+    if (menu == TaskMenu::Row || (!running && !show_edit_button(status)))
+        && ui
+            .menu_item(tr(lang, "修改任务", "Edit task"))
+            .icon(IconName::Settings)
+            .disabled(running)
+            .clicked()
+    {
+        action = Some(TaskAction::Edit);
+    }
+    if ui
+        .menu_item(tr(lang, "重命名任务", "Rename task"))
+        .icon(IconName::Edit)
+        .clicked()
+    {
+        action = Some(TaskAction::Rename);
+    }
+    match menu {
+        TaskMenu::Row => {
+            if ui
+                .menu_item(tr(lang, "重新执行任务", "Run task again"))
+                .icon(IconName::RotateCcw)
+                .disabled(running)
+                .clicked()
+            {
+                action = Some(TaskAction::Rerun);
+            }
+            ui.menu_separator();
+        }
+        TaskMenu::Detail => {
+            if ui
+                .menu_item(tr(lang, "复制当前命令", "Copy current command"))
+                .icon(IconName::Copy)
+                .clicked()
+            {
+                action = Some(TaskAction::CopyCmd);
+            }
+        }
+    }
+    if ui
+        .menu_item(tr(lang, "删除任务", "Delete task"))
+        .icon(IconName::Trash)
+        .disabled(running)
+        .danger()
+        .clicked()
+    {
+        action = Some(TaskAction::Delete);
+    }
+    action
+}
+
 impl Shell {
     pub(super) fn queue_page(&mut self, ui: &mut Ui<'_>, layout: &super::chrome::PaneLayout) {
+        self.queue_toolbar(ui, layout);
+        let tasks = &self.engine.tasks;
+        let lang = self.settings.lang;
+        if tasks.is_empty() {
+            empty_queue(self, ui, lang);
+            return;
+        }
+
+        let queue = &mut self.queue;
+        let visible = visible_tasks(tasks, &queue.query, queue.filter);
+        let selected = queue.visible_selection(&visible);
+        let mut row_action = None;
+        let mut detail_action = None;
+        ui.row().fill().min_h(0).children(|ui| {
+            ui.resizable(&mut queue.width)
+                .min(228.0)
+                .max(380.0)
+                .min_rest(425.0)
+                .first(|ui| {
+                    row_action = queue_list(ui, lang, tasks, &visible, selected);
+                })
+                .second(|ui| {
+                    detail_action = detail::detail_pane(
+                        ui,
+                        lang,
+                        selected.map(|index| &tasks[index]),
+                        &mut queue.detail_tab,
+                        &mut queue.subtask,
+                    );
+                });
+        });
+
+        // 详情操作属于本帧显示的任务；列表操作始终使用被点击的行。
+        if let Some((index, _)) = row_action
+            && queue.select_row(index)
+        {
+            ui.request_repaint();
+        }
+        if let Some((index, action)) = row_action.or(selected.zip(detail_action)) {
+            self.handle_task_action(ui, index, action);
+        }
+    }
+
+    fn queue_toolbar(&mut self, ui: &mut Ui<'_>, layout: &super::chrome::PaneLayout) {
         let lang = self.settings.lang;
         let mut open_new = false;
         let mut refresh = false;
         let narrow = ui.window_size().0 < 1100.0;
         self.settings_dirty |= layout.toolbar(ui, &mut self.settings, |ui| {
-            queue_filters(ui, lang, &self.engine.tasks, &mut self.queue_filter);
+            queue_filters(ui, lang, &self.engine.tasks, &mut self.queue.filter);
             ui.spacer();
             ui.row()
                 .w(if narrow { 142.0 } else { 176.0 })
                 .children(|ui| {
                     search_input(
                         ui,
-                        &mut self.queue_query,
+                        &mut self.queue.query,
                         tr(lang, "搜索任务…", "Search tasks…"),
                     );
                 });
@@ -45,168 +164,47 @@ impl Shell {
                 .success();
         }
         if open_new {
-            self.open_new_task(ui);
+            self.open_new_task(ui, None);
         }
+    }
 
-        if self.engine.tasks.is_empty() {
-            empty_queue(self, ui, lang);
-            return;
-        }
-
-        let mut action = DetailAction::None;
-        let mut row_action: Option<(usize, QueueRowAction)> = None;
-        let detail_id;
-        {
-            let Shell {
-                engine,
-                queue_query,
-                queue_filter,
-                selected_task,
-                queue_width,
-                detail_tab,
-                selected_subtask,
-                ..
-            } = self;
-            let tasks_ref: &[Task] = engine.tasks.as_slice();
-            let visible = visible_tasks(tasks_ref, queue_query, *queue_filter);
-            let selected_now = visible
-                .contains(selected_task)
-                .then_some(*selected_task)
-                .or_else(|| visible.first().copied());
-            if selected_now != Some(*selected_task) {
-                *selected_subtask = None;
-                *detail_tab = 0;
-            }
-            let mut selected_next = selected_now;
-            let mut width = *queue_width;
-            ui.row().fill().min_h(0).children(|ui| {
-                ui.resizable(&mut width)
-                    .min(228.0)
-                    .max(380.0)
-                    .min_rest(425.0)
-                    .first(|ui| {
-                        if let Some((index, row)) = queue_list(
-                            ui,
-                            lang,
-                            tasks_ref,
-                            &visible,
-                            selected_now.unwrap_or(usize::MAX),
-                        ) {
-                            selected_next = Some(index);
-                            row_action = Some((index, row));
-                        }
-                    })
-                    .second(|ui| {
-                        if let Some(index) = selected_now {
-                            let task = &tasks_ref[index];
-                            ui.key(("queue-detail", &task.id), |ui| {
-                                if let Some(subtask) = *selected_subtask
-                                    && subtask < task.subtasks.len()
-                                {
-                                    ui.key(("subtask", subtask), |ui| {
-                                        if subtask::subtask_detail(ui, lang, task, subtask) {
-                                            *selected_subtask = None;
-                                            ui.request_repaint();
-                                        }
-                                    });
-                                } else {
-                                    action =
-                                        queue_detail(ui, lang, task, detail_tab, selected_subtask);
-                                }
-                            });
-                        } else {
-                            ui.column()
-                                .fill()
-                                .items_center()
-                                .justify_center()
-                                .p(16)
-                                .children(|ui| {
-                                    ui.empty(tr(lang, "没有可显示的任务", "No task to show"));
-                                });
-                        }
-                    });
-            });
-            *queue_width = width;
-            if let Some(next) = selected_next {
-                if next != *selected_task || (row_action.is_some() && selected_subtask.is_some()) {
-                    *detail_tab = 0;
-                    *selected_subtask = None;
-                    ui.request_repaint();
-                }
-                *selected_task = next;
-            }
-            detail_id = selected_now.map(|index| tasks_ref[index].id.clone());
-        }
-
-        // 任务行的左键选中与右键菜单动作：借用块结束后再改 Shell 状态。
-        if let Some((index, row)) = row_action
-            && let Some(id) = self.engine.tasks.get(index).map(|task| task.id.clone())
-        {
-            match row {
-                QueueRowAction::Select => {}
-                QueueRowAction::Edit => self.open_edit_task(ui, &id),
-                QueueRowAction::Rename => {
-                    if let Some(task) = self.engine.task(&id) {
-                        self.rename_text = task.title.clone();
-                        self.rename_target = Some(id);
-                        ui.open_dialog(crate::app::RENAME_TASK);
-                    }
-                }
-                QueueRowAction::Rerun => match self.engine.rerun(&id) {
-                    Ok(()) => {
-                        ui.toast(tr(lang, "已重新执行任务", "Task started again"))
-                            .success();
-                    }
-                    Err(error) => {
-                        ui.toast(error).danger();
-                    }
-                },
-                QueueRowAction::Delete => {
-                    self.delete_target = Some(id);
-                    ui.open_dialog(DELETE_TASK);
-                }
-            }
-        }
-
+    fn handle_task_action(&mut self, ui: &mut Ui<'_>, index: usize, action: TaskAction) {
+        let lang = self.settings.lang;
+        let task = &self.engine.tasks[index];
+        let id = task.id.clone();
         match action {
-            DetailAction::Primary => {
-                if let Some(id) = detail_id.clone() {
-                    self.task_primary_action(&id);
-                    if !self.form_error.is_empty() {
-                        ui.toast(self.form_error.clone()).danger();
-                        self.form_error.clear();
-                    }
-                }
+            TaskAction::Select => {}
+            TaskAction::Edit => self.open_edit_task(ui, &id),
+            TaskAction::Rename => {
+                self.rename_text.clone_from(&task.title);
+                self.rename_target = Some(id);
+                ui.open_dialog(RENAME_TASK);
             }
-            DetailAction::CopyCmd => {
-                if let Some(task) = detail_id.as_deref().and_then(|id| self.engine.task(id)) {
-                    let command = format_command(&task.command);
-                    ui.copy_text(command);
-                    ui.toast(tr(lang, "已复制命令", "Command copied")).success();
-                }
-            }
-            DetailAction::Edit => {
-                if let Some(id) = detail_id.as_deref() {
-                    self.open_edit_task(ui, id);
-                }
-            }
-            DetailAction::Rename => {
-                if let Some(task) = detail_id.as_deref().and_then(|id| self.engine.task(id)) {
-                    self.rename_text = task.title.clone();
-                    self.rename_target = Some(task.id.clone());
-                    ui.open_dialog(crate::app::RENAME_TASK);
-                }
-            }
-            DetailAction::Delete => {
-                self.delete_target = detail_id;
+            TaskAction::Delete => {
+                self.delete_target = Some(id);
                 ui.open_dialog(DELETE_TASK);
             }
-            DetailAction::OpenOutput => {
-                if let Some(task) = detail_id.as_deref().and_then(|id| self.engine.task(id)) {
-                    open_output_location(ui, lang, &task.output);
+            TaskAction::Primary => {
+                if task.status == Status::Running {
+                    self.engine.stop(&id);
+                } else if let Err(error) = self.engine.start(&id) {
+                    ui.toast(error).danger();
                 }
             }
-            DetailAction::None => {}
+            TaskAction::Rerun => match self.engine.rerun(&id) {
+                Ok(()) => {
+                    ui.toast(tr(lang, "已重新执行任务", "Task started again"))
+                        .success();
+                }
+                Err(error) => {
+                    ui.toast(error).danger();
+                }
+            },
+            TaskAction::CopyCmd => {
+                ui.copy_text(format_command(&task.command));
+                ui.toast(tr(lang, "已复制命令", "Command copied")).success();
+            }
+            TaskAction::OpenOutput => open_output_location(ui, lang, &task.output),
         }
     }
 }
@@ -225,7 +223,7 @@ fn open_output_location(ui: &mut Ui<'_>, lang: crate::i18n::Lang, path: &str) {
         })
     };
     if let Some(directory) = directory.filter(|path| path.is_dir()) {
-        super::workspace::open_in_file_manager(directory, ui, lang);
+        super::open_in_file_manager(directory, ui, lang);
     } else {
         ui.toast(tr(
             lang,

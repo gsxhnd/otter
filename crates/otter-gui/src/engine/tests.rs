@@ -442,3 +442,85 @@ fn invalid_edit_preserves_the_saved_plan_and_form() {
     assert_eq!(engine.tasks, original);
     assert_eq!(engine.store.list_tasks().unwrap(), original);
 }
+
+#[test]
+fn reloading_preserves_live_progress_and_uses_stored_order() {
+    let (mut engine, dir) = test_engine("reload-live");
+    let plan = TaskPlan::new(vec![lavfi_job(&dir.join("live.mkv"))], Vec::new()).unwrap();
+    let idle = Task::new("idle", "等待", "队列");
+    engine.store.save_task(&idle).unwrap();
+    engine
+        .tasks
+        .push(plan.into_task(Task::new("live", "执行", "队列"), "—"));
+    engine.start("live").unwrap();
+    // 模拟上次保存后收到的进度，直到刷新完成才消费后台事件。
+    engine.tasks[0].subtasks[0].progress = 0.42;
+    engine.reload();
+    assert_eq!(engine.tasks[0].id, "idle");
+    assert_eq!(engine.tasks[1].id, "live");
+    assert_eq!(engine.tasks[1].status, Status::Running);
+    assert_eq!(engine.tasks[1].subtasks[0].progress, 0.42);
+    engine.close();
+}
+
+#[test]
+fn failed_snapshot_write_leaves_the_original_task_idle() {
+    let (mut engine, dir) = test_engine("snapshot-write-error");
+    let output = dir.join("output.mkv");
+    let plan = TaskPlan::new(vec![lavfi_job(&output)], Vec::new()).unwrap();
+    let task = plan.into_task(Task::new("write-error", "原任务", "队列"), "—");
+    engine.store.save_task(&task).unwrap();
+    engine.tasks.push(task.clone());
+
+    // 用普通文件占住任务目录，在各平台稳定触发写入失败。
+    let tasks = engine.store.dir().join("tasks");
+    let backup = engine.store.dir().join("saved-tasks");
+    fs::rename(&tasks, &backup).unwrap();
+    fs::write(&tasks, []).unwrap();
+    let source = dir.join("input.mkv");
+    fs::write(&source, []).unwrap();
+    let draft = TaskDraft::new(source.to_str().unwrap(), "");
+    assert!(
+        engine
+            .save_task(&draft, Some(&task.id))
+            .unwrap_err()
+            .contains("保存任务失败")
+    );
+    assert!(engine.rename(&task.id, "临时名称").is_err());
+    assert!(engine.start(&task.id).is_err());
+    assert!(engine.rerun(&task.id).is_err());
+    engine.drain();
+    assert!(!engine.is_running(&task.id));
+    assert_eq!(engine.task(&task.id), Some(&task));
+    assert!(!output.exists());
+
+    fs::remove_file(&tasks).unwrap();
+    fs::rename(&backup, &tasks).unwrap();
+    assert_eq!(engine.store.list_tasks().unwrap(), [task]);
+}
+
+#[test]
+fn editing_a_task_keeps_only_the_new_plan_logs() {
+    let (mut engine, dir) = test_engine("edit-plan-logs");
+    let source = dir.join("video.mkv");
+    fs::write(&source, []).unwrap();
+    let mut draft = TaskDraft::new(source.to_str().unwrap(), "");
+    draft.add_subtitle = true;
+    draft.groups.push(same_name("srt", false));
+    let id = engine.save_task(&draft, None).unwrap();
+    assert!(
+        engine
+            .task(&id)
+            .unwrap()
+            .logs
+            .iter()
+            .any(|log| log.text.contains("srt"))
+    );
+
+    draft.groups[0].suffix = "ass".into();
+    engine.save_task(&draft, Some(&id)).unwrap();
+    let saved = engine.store.list_tasks().unwrap().remove(0);
+    assert_eq!(engine.task(&id), Some(&saved));
+    assert!(saved.logs.iter().any(|log| log.text.contains("ass")));
+    assert!(!saved.logs.iter().any(|log| log.text.contains("srt")));
+}

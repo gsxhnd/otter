@@ -6,28 +6,45 @@ use cpui::{IconName, Ui};
 use otter_core::model::{LogLevel, LogLine, Status, Task};
 use otter_ffmpeg::command::format_command;
 
-use super::subtask;
+use super::{TaskAction, TaskMenu, show_edit_button, subtask, task_menu};
 use std::path::Path;
 
-pub enum DetailAction {
-    None,
-    Primary,
-    Edit,
-    Rename,
-    CopyCmd,
-    Delete,
-    OpenOutput,
-}
-
-pub(super) fn queue_detail(
+pub(super) fn detail_pane(
     ui: &mut Ui<'_>,
     lang: Lang,
-    task: &Task,
+    task: Option<&Task>,
     tab: &mut usize,
     selected_subtask: &mut Option<usize>,
-) -> DetailAction {
+) -> Option<TaskAction> {
+    let Some(task) = task else {
+        ui.column()
+            .fill()
+            .items_center()
+            .justify_center()
+            .p(16)
+            .children(|ui| {
+                ui.empty(tr(lang, "没有可显示的任务", "No task to show"));
+            });
+        return None;
+    };
+    ui.key(("queue-detail", &task.id), |ui| {
+        if let Some(index) = selected_subtask.filter(|&i| i < task.subtasks.len()) {
+            if ui.key(("subtask", index), |ui| {
+                subtask::subtask_detail(ui, lang, task, index)
+            }) {
+                *selected_subtask = None;
+                ui.request_repaint();
+            }
+            None
+        } else {
+            queue_detail(ui, lang, task, tab, selected_subtask)
+        }
+    })
+}
+
+fn task_header(ui: &mut Ui<'_>, lang: Lang, task: &Task) -> Option<TaskAction> {
     let t = ui.theme();
-    let mut action = DetailAction::None;
+    let mut action = None;
     let (primary_label, primary_icon) = match task.status {
         Status::Queued => (tr(lang, "开始", "Start"), IconName::Play),
         Status::Running => (tr(lang, "中止", "Stop"), IconName::Stop),
@@ -37,6 +54,64 @@ pub(super) fn queue_detail(
             (tr(lang, "再次运行", "Run Again"), IconName::RotateCcw)
         }
     };
+    ui.row().w_fill().gap(7).items_center().children(|ui| {
+        ui.text(&task.title)
+            .text_size(t.font_size + 4.0)
+            .font_semibold()
+            .w_fill()
+            .truncate()
+            .tooltip(&task.title);
+        let status = task.status.label_for(lang);
+        ui.text(status).text_sm().text_color(task.status.color(&t));
+        let edit_visible = show_edit_button(task.status);
+        if edit_visible
+            && ui
+                .button(tr(lang, "修改任务", "Edit task"))
+                .icon(IconName::Edit)
+                .outline()
+                .small()
+                .clicked()
+        {
+            action = Some(TaskAction::Edit);
+        }
+        let more = tr(lang, "任务操作", "Task actions");
+        let trigger = ui
+            .button(more)
+            .icon(IconName::More)
+            .small()
+            .ghost()
+            .icon_only()
+            .tooltip(more)
+            .response();
+        if let Some(item) = ui
+            .dropdown_menu(&trigger)
+            .children(|ui| task_menu(ui, lang, task.status, TaskMenu::Detail))
+            .flatten()
+        {
+            action = Some(item);
+        }
+        let button = ui.button(primary_label).icon(primary_icon).small();
+        let pressed = if task.status == Status::Running {
+            button.outline().clicked()
+        } else {
+            button.primary().clicked()
+        };
+        if pressed {
+            action = Some(TaskAction::Primary);
+        }
+    });
+    action
+}
+
+fn queue_detail(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    task: &Task,
+    tab: &mut usize,
+    selected_subtask: &mut Option<usize>,
+) -> Option<TaskAction> {
+    let t = ui.theme();
+    let mut action = None;
     ui.column().fill().min_w(0).min_h(0).children(|ui| {
         ui.column()
             .w_fill()
@@ -45,82 +120,7 @@ pub(super) fn queue_detail(
             .pb(7)
             .gap(8)
             .children(|ui| {
-                ui.row().w_fill().gap(7).items_center().children(|ui| {
-                    ui.text(&task.title)
-                        .text_size(t.font_size + 4.0)
-                        .font_semibold()
-                        .w_fill()
-                        .truncate()
-                        .tooltip(&task.title);
-                    let status = task.status.label_for(lang);
-                    ui.text(status).text_sm().text_color(task.status.color(&t));
-                    let edit_visible = matches!(task.status, Status::Queued | Status::Failed);
-                    if edit_visible
-                        && ui
-                            .button(tr(lang, "修改任务", "Edit task"))
-                            .icon(IconName::Edit)
-                            .outline()
-                            .small()
-                            .clicked()
-                    {
-                        action = DetailAction::Edit;
-                    }
-                    let more = tr(lang, "任务操作", "Task actions");
-                    let trigger = ui
-                        .button(more)
-                        .icon(IconName::More)
-                        .small()
-                        .ghost()
-                        .icon_only()
-                        .tooltip(more)
-                        .response();
-                    if let Some(item) = ui.dropdown_menu(&trigger).children(|ui| {
-                        if !edit_visible
-                            && task.status != Status::Running
-                            && ui
-                                .menu_item(tr(lang, "修改任务", "Edit task"))
-                                .icon(IconName::Settings)
-                                .clicked()
-                        {
-                            return DetailAction::Edit;
-                        }
-                        if ui
-                            .menu_item(tr(lang, "重命名任务", "Rename task"))
-                            .icon(IconName::Edit)
-                            .clicked()
-                        {
-                            return DetailAction::Rename;
-                        }
-                        if ui
-                            .menu_item(tr(lang, "复制当前命令", "Copy current command"))
-                            .icon(IconName::Copy)
-                            .clicked()
-                        {
-                            return DetailAction::CopyCmd;
-                        }
-                        if ui
-                            .menu_item(tr(lang, "删除任务", "Delete task"))
-                            .icon(IconName::Trash)
-                            .disabled(task.status == Status::Running)
-                            .danger()
-                            .clicked()
-                        {
-                            return DetailAction::Delete;
-                        }
-                        DetailAction::None
-                    }) {
-                        action = item;
-                    }
-                    let button = ui.button(primary_label).icon(primary_icon).small();
-                    let pressed = if task.status == Status::Running {
-                        button.outline().clicked()
-                    } else {
-                        button.primary().clicked()
-                    };
-                    if pressed {
-                        action = DetailAction::Primary;
-                    }
-                });
+                action = task_header(ui, lang, task);
                 if !task.output.is_empty() {
                     let output = Path::new(&task.output);
                     let label = output
@@ -138,7 +138,7 @@ pub(super) fn queue_detail(
                             IconName::ExternalLink,
                             tr(lang, "打开输出位置", "Open output location"),
                         ) {
-                            action = DetailAction::OpenOutput;
+                            action = Some(TaskAction::OpenOutput);
                         }
                     });
                 }

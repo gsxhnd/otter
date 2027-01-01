@@ -336,6 +336,13 @@ pub struct TaskDraft {
 }
 
 impl TaskDraft {
+    pub fn for_workspace(dir: &Path, source: Option<&Path>) -> Self {
+        Self::new(
+            &source.unwrap_or(dir).to_string_lossy(),
+            &dir.join("result").to_string_lossy(),
+        )
+    }
+
     pub fn new(source: &str, output: &str) -> Self {
         Self {
             source: source.to_string(),

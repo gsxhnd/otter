@@ -314,16 +314,16 @@ fn check_queue_interaction(shell: Shell, theme: Theme) -> Shell {
     let mut app = TestShell(shell);
 
     // 先点击第二行，再从详情复制该行自己的输出路径。
-    app.0.selected_task = 0;
+    app.0.queue.selected = 0;
     click(&mut ctx, &mut target, &mut app, 575.0, 313.0);
-    assert_eq!(app.0.selected_subtask, Some(1));
+    assert_eq!(app.0.queue.subtask, Some(1));
     let copied = click(&mut ctx, &mut target, &mut app, 1102.0, 216.0).clipboard;
     assert_eq!(
         copied.as_deref(),
         Some(app.0.engine.tasks[0].outputs[1].as_str())
     );
     click(&mut ctx, &mut target, &mut app, 531.0, 79.0);
-    assert_eq!(app.0.selected_subtask, None);
+    assert_eq!(app.0.queue.subtask, None);
 
     ctx.input.time = Some(std::time::Instant::now());
     ctx.set_title_bar_insets(cpui::TitleBarInsets::new(78.0, 0.0, 28.0));
@@ -350,7 +350,7 @@ fn check_queue_interaction(shell: Shell, theme: Theme) -> Shell {
     assert!(!app.0.settings.sidebar_collapsed);
 
     app.0.page = Page::Queue;
-    app.0.selected_task = 1;
+    app.0.queue.selected = 1;
     click(&mut ctx, &mut target, &mut app, 1012.0, 81.0);
     assert_eq!(
         app.0.edit_target.as_deref(),
@@ -556,31 +556,32 @@ fn snapshots_render_every_page() {
     let (light, dark) = settings::themes(&shell.settings);
 
     shell.page = Page::Queue;
-    shell.detail_tab = 0;
+    shell.queue.detail_tab = 0;
     render(&mut shell, dark, "queue-subtasks-dark");
 
-    shell.detail_tab = 1;
+    shell.queue.detail_tab = 1;
     render(&mut shell, dark, "queue-command-dark");
 
-    shell.detail_tab = 2;
+    shell.queue.detail_tab = 2;
     render(&mut shell, dark, "queue-logs-dark");
 
-    shell.detail_tab = 0;
+    shell.queue.detail_tab = 0;
     render(&mut shell, light, "queue-light");
-    shell.selected_task = 1;
-    shell.detail_tab = 0;
+    shell.queue.selected = 1;
+    shell.queue.detail_tab = 0;
     render(&mut shell, dark, "queue-failed-dark");
-    shell.selected_subtask = Some(0);
+    shell.queue.subtask = Some(0);
     render(&mut shell, dark, "queue-subtask-failed-dark");
-    shell.selected_subtask = None;
+    shell.queue.subtask = None;
     shell = check_queue_interaction(shell, dark);
-    shell.selected_task = 0;
-    shell.detail_tab = 0;
+    shell.queue.selected = 0;
+    shell.queue.detail_tab = 0;
 
     shell.page = Page::Workspace;
-    let preview_file = shell.files[0].path.clone();
-    shell.ws_cursor = Some(0);
+    let preview_file = shell.workspace.files[0].path.clone();
+    shell.workspace.cursor = Some(0);
     shell
+        .workspace
         .files
         .iter_mut()
         .take(2)
@@ -664,7 +665,7 @@ fn snapshots_render_every_page() {
     shell.page = Page::Queue;
     render_at_size(&mut shell, large_type, "queue-large-type", 1000.0, 640.0);
     shell.settings.sidebar_collapsed = true;
-    shell.selected_subtask = Some(1);
+    shell.queue.subtask = Some(1);
     render_at_size(
         &mut shell,
         large_light,
@@ -672,7 +673,7 @@ fn snapshots_render_every_page() {
         1000.0,
         640.0,
     );
-    shell.selected_subtask = None;
+    shell.queue.subtask = None;
     render_settings(
         &mut shell,
         large_type,
@@ -711,7 +712,7 @@ fn snapshots_render_every_page() {
     shell.settings.lang = Lang::Zh;
 
     shell.page = Page::Queue;
-    shell.detail_tab = 0;
+    shell.queue.detail_tab = 0;
     let mut empty = build_shell_with(false);
     empty.page = Page::Queue;
     render(&mut empty, dark, "empty-queue-dark");
@@ -719,6 +720,7 @@ fn snapshots_render_every_page() {
     render(&mut empty, dark, "empty-workspace-dark");
 
     shell.draft.checked_files = shell
+        .workspace
         .files
         .iter()
         .filter(|file| file.selected)
@@ -726,7 +728,10 @@ fn snapshots_render_every_page() {
         .collect();
     render_dialog(shell, dark, NEW_TASK, "new-task-dark");
     let mut extract = build_shell();
-    extract.extract.source = extract.files[0].path.to_string_lossy().into_owned();
+    extract.extract.source = extract.workspace.files[0]
+        .path
+        .to_string_lossy()
+        .into_owned();
     render_dialog(extract, dark, EXTRACT_TASK, "extract-dark");
     render_dialog(build_shell(), dark, SHORTCUTS, "shortcuts-dark");
 
