@@ -9,6 +9,7 @@ mod tree;
 
 use crate::app::{DELETE_FILE, Shell};
 use crate::components::{ghost_icon, primary_icon, search_input};
+use crate::engine::home_dir;
 use crate::i18n::tr;
 use crate::tf;
 use cpui::{IconName, Ui};
@@ -106,7 +107,13 @@ impl Shell {
             .and_then(|index| self.files.get(index))
             .is_some_and(|file| !file.product);
         self.settings_dirty |= layout.toolbar(ui, &mut self.settings, |ui| {
-            path_action = path_bar(ui, lang, workspace, &mut self.ws_dir_input);
+            path_action = path_bar(
+                ui,
+                lang,
+                workspace,
+                home_dir().as_deref(),
+                &mut self.ws_dir_input,
+            );
             ui.row()
                 .w(if width < 1100.0 { 145.0 } else { 176.0 })
                 .children(|ui| {

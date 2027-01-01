@@ -15,7 +15,7 @@ use cpui::{IconName, Key, Place, Shortcut, Style, Ui};
 pub(super) enum PathBarAction {
     None,
     Refresh,
-    /// 跳转到上级目录或面包屑指定的目录。
+    /// 跳转到指定目录。
     Jump(PathBuf),
     /// 应用输入框里的内容。
     Apply,
@@ -110,6 +110,7 @@ pub(super) fn path_bar(
     ui: &mut Ui<'_>,
     lang: Lang,
     dir: &Path,
+    home: Option<&Path>,
     input: &mut String,
 ) -> PathBarAction {
     let mut state = ui.local("workspace-path-bar", PathBarState::default);
@@ -147,6 +148,20 @@ pub(super) fn path_bar(
             }
             if refresh_icon(ui, tr(lang, "刷新当前目录", "Refresh folder")) {
                 action = PathBarAction::Refresh;
+            }
+            let label = tr(lang, "返回用户主目录", "Go to home folder");
+            if ui
+                .button(label)
+                .small()
+                .icon(IconName::Home)
+                .ghost()
+                .icon_only()
+                .disabled(home.is_none())
+                .tooltip(label)
+                .clicked()
+                && let Some(path) = home
+            {
+                action = PathBarAction::Jump(path.to_path_buf());
             }
             if state.editing {
                 let edit = edit_path(ui, lang, dir, input, &dir.to_string_lossy(), &mut state);
@@ -440,13 +455,14 @@ mod tests {
 
     struct Harness {
         dir: PathBuf,
+        home: PathBuf,
         input: String,
         action: PathBarAction,
     }
 
     impl cpui::App for Harness {
         fn ui(&mut self, ui: &mut Ui<'_>) {
-            let action = path_bar(ui, Lang::En, &self.dir, &mut self.input);
+            let action = path_bar(ui, Lang::En, &self.dir, Some(&self.home), &mut self.input);
             if !matches!(action, PathBarAction::None) {
                 if action == PathBarAction::Reset {
                     self.input = self.dir.to_string_lossy().into_owned();
@@ -492,6 +508,7 @@ mod tests {
         let dir = temp_root(name);
         let display = dir.to_string_lossy().into_owned();
         let app = Harness {
+            home: dir.join("alpha"),
             dir,
             input: display,
             action: PathBarAction::None,
@@ -543,13 +560,25 @@ mod tests {
     }
 
     #[test]
+    fn home_button_jumps_to_user_home_folder() {
+        let (mut app, mut target, mut ctx, mut time) = new_harness("home");
+        frame(&mut ctx, &mut target, &mut app, &mut time);
+        frame(&mut ctx, &mut target, &mut app, &mut time);
+        for _ in 0..4 {
+            key(&mut ctx, &mut target, &mut app, &mut time, Key::Tab);
+        }
+        key(&mut ctx, &mut target, &mut app, &mut time, Key::Enter);
+        assert_eq!(app.action, PathBarAction::Jump(app.home.clone()));
+    }
+
+    #[test]
     fn keyboard_activation_on_breadcrumb_jumps_to_that_segment() {
         let (mut app, mut target, mut ctx, mut time) = new_harness("crumb");
         let dir = app.dir.clone();
         frame(&mut ctx, &mut target, &mut app, &mut time);
         frame(&mut ctx, &mut target, &mut app, &mut time);
-        // 依次经过选择文件夹、上一级、刷新，到达第一个面包屑。
-        for _ in 0..4 {
+        // 依次经过选择文件夹、上一级、刷新、主目录，到达第一个面包屑。
+        for _ in 0..5 {
             key(&mut ctx, &mut target, &mut app, &mut time, Key::Tab);
         }
         key(&mut ctx, &mut target, &mut app, &mut time, Key::Enter);
