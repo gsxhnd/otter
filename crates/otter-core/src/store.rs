@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -14,11 +15,13 @@ const META_FILE: &str = "meta.json";
 const PRESETS_FILE: &str = "presets.json";
 const TASKS_DIR: &str = "tasks";
 const TASK_INDEX_FILE: &str = "index.json";
+const APP_DIR_NAME: &str = "dev.newma.otter";
 
-/// 默认数据目录：优先 `OTTER_DATA_DIR`，否则用户目录下的 `.config/dev.newma.otter`（多平台统一）。
+/// 默认数据目录：优先 `OTTER_DATA_DIR`（空值视为未设置），否则用户目录下的
+/// `.config/dev.newma.otter`（多平台统一）。
 /// 数据库、shell 配置等程序产出文件都放这里。
 pub fn default_data_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("OTTER_DATA_DIR") {
+    if let Some(dir) = non_empty_env("OTTER_DATA_DIR") {
         return PathBuf::from(dir);
     }
     home_config_dir()
@@ -26,8 +29,13 @@ pub fn default_data_dir() -> PathBuf {
 
 fn home_config_dir() -> PathBuf {
     home::home_dir()
-        .map(|home| home.join(".config").join("dev.newma.otter"))
-        .unwrap_or_else(|| PathBuf::from("./.config/dev.newma.otter"))
+        .map(|home| home.join(".config").join(APP_DIR_NAME))
+        .unwrap_or_else(|| PathBuf::from("./.config").join(APP_DIR_NAME))
+}
+
+/// 读取环境变量；空值视为未设置，避免把空路径当成当前目录。
+fn non_empty_env(key: &str) -> Option<OsString> {
+    std::env::var_os(key).filter(|value| !value.is_empty())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -36,6 +44,12 @@ pub enum StoreError {
     Io(#[from] std::io::Error),
     #[error("无法创建数据目录 {}: {source}", path.display())]
     CreateDir {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("数据目录 {} 不可写: {source}", path.display())]
+    NotWritable {
         path: PathBuf,
         #[source]
         source: std::io::Error,
@@ -62,13 +76,16 @@ pub struct Store {
 }
 
 impl Store {
-    /// 打开指定数据目录（不存在时自动创建）。
+    /// 打开指定数据目录（不存在时自动创建），并确认目录真的可写。
     pub fn open_dir(dir: impl AsRef<Path>) -> Result<Self, StoreError> {
         let dir = dir.as_ref().to_path_buf();
         for path in [dir.clone(), dir.join(TASKS_DIR)] {
             std::fs::create_dir_all(&path)
                 .map_err(|source| StoreError::CreateDir { path, source })?;
         }
+        // 目录已存在时 `create_dir_all` 不会报错，这里实际写一次，
+        // 否则要到保存任务时才会发现目录不可写。
+        ensure_writable(&dir.join(TASKS_DIR))?;
         Ok(Self {
             dir,
             warnings: Mutex::new(Vec::new()),
@@ -249,6 +266,21 @@ impl Store {
 }
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+/// 确认目录真的可写：新建再删除一个探测文件。
+fn ensure_writable(dir: &Path) -> Result<(), StoreError> {
+    let probe = dir.join(format!(
+        ".write-probe-{}-{}",
+        std::process::id(),
+        NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = std::fs::File::create(&probe).map(drop);
+    let _ = std::fs::remove_file(&probe);
+    result.map_err(|source| StoreError::NotWritable {
+        path: dir.to_path_buf(),
+        source,
+    })
+}
 
 fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), StoreError> {
     let bytes = serde_json::to_vec_pretty(value)?;
@@ -532,6 +564,33 @@ mod tests {
         let store = Store::open_dir(&dir).unwrap();
         assert!(store.list_tasks().unwrap().is_empty());
         assert!(store.load_presets().unwrap().is_empty());
+    }
+
+    #[test]
+    fn open_dir_checks_writability_and_leaves_no_probe() {
+        let dir = temp_dir("probe");
+        let store = Store::open_dir(&dir).unwrap();
+        assert_eq!(store.dir(), dir);
+        let leftovers: Vec<_> = std::fs::read_dir(dir.join(TASKS_DIR))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "可写性探测不应留下文件: {leftovers:?}"
+        );
+    }
+
+    #[test]
+    fn open_dir_rejects_a_path_blocked_by_a_file() {
+        let root = temp_dir("blocked");
+        let blocked = root.join("data");
+        std::fs::write(&blocked, b"not a dir").unwrap();
+        let Err(error) = Store::open_dir(&blocked) else {
+            panic!("被文件占用的路径不应打开成功");
+        };
+        assert!(matches!(error, StoreError::CreateDir { .. }), "{error}");
     }
 
     #[test]
