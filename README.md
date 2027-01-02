@@ -19,7 +19,7 @@
 [Release (Windows)](.github/workflows/release-windows.yml)、[Release (macOS)](.github/workflows/release-macos.yml)、[Release (Linux)](.github/workflows/release-linux.yml) 三个工作流参考 [CPUI 分发指南](https://cpui.io/zh-cn/guides/distribution/)，用 `cargo-packager` 打包（Linux 的 RPM 由 `rpmbuild` 按 `packaging/rpm/otter.spec` 生成）。macOS 在 Ubuntu 上用 `macos-cross-action` 交叉编译 ARM64 和 Intel 两个架构，再组装 `.app` 并生成 `.dmg`（未签名）。
 
 - **试打包**：在 GitHub 的 **Actions → Release (Windows / macOS / Linux) → Run workflow** 选择分支。完成后从 **Artifacts** 下载对应系统的产物，不创建 Release。
-- **准备发布**：更新根目录 `Cargo.toml` 的 `[workspace.package].version` 和 `Cargo.lock` 中 `otter`、`otter-gui` 的版本，提交后推送同版本的 `vX.Y.Z` 标签。三个工作流各自构建本系统的安装包，连同 `SHA256SUMS-<系统>` 上传到同一个 Release 草稿；某个系统失败时，修复后单独重跑该系统的工作流即可补齐。检查安装与启动后手动发布。
+- **准备发布**：更新根目录 `Cargo.toml` 的 `[workspace.package].version` 和 `Cargo.lock` 中 `otter`、`otter-gui` 的版本，提交后推送同版本的 `vX.Y.Z` 标签。[Release](.github/workflows/release.yml) 并行调用三个平台的打包工作流，检查 12 个产物的版本、架构和文件名后，统一上传安装包与 `SHA256SUMS-<系统>` 到同一个草稿。某个平台失败时，在 Release 工作流中选择 **Re-run failed jobs**。检查安装与启动后手动发布。
 
 ## 工作区
 

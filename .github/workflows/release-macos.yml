@@ -5,8 +5,7 @@ name: Release (macOS)
 
 on:
   workflow_dispatch:
-  push:
-    tags: ["v[0-9]*.[0-9]*.[0-9]*"]
+  workflow_call:
 
 permissions:
   contents: read
@@ -188,35 +187,3 @@ jobs:
           compression-level: 0
           if-no-files-found: ignore
           overwrite: true
-
-  publish:
-    name: 上传 macOS 安装包到 Release
-    needs: package
-    if: github.ref_type == 'tag'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    concurrency:
-      group: release-${{ github.ref_name }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: otter-macos-*
-          merge-multiple: true
-          path: dist
-      - name: 生成校验文件并上传安装包
-        working-directory: dist
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          tag="$GITHUB_REF_NAME"
-          sha256sum otter-* > SHA256SUMS-macos
-          # 三个系统的工作流共用一个 Release：不存在时创建草稿，已存在就直接上传。
-          gh release view "$tag" >/dev/null 2>&1 || \
-            gh release create "$tag" --verify-tag --draft \
-              --title "Otter $tag" --generate-notes \
-              --notes '桌面 GUI 版。请安装包含 ffmpeg 和 ffprobe 的 FFmpeg，DEB/RPM 已声明系统依赖。Windows 未签名，macOS 未签名。' || \
-            gh release view "$tag" >/dev/null
-          gh release upload "$tag" otter-* SHA256SUMS-macos --clobber

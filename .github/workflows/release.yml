@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]*.[0-9]*.[0-9]*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    uses: ./.github/workflows/release-windows.yml
+  macos:
+    uses: ./.github/workflows/release-macos.yml
+  linux:
+    uses: ./.github/workflows/release-linux.yml
+
+  publish:
+    name: 汇总三个平台的安装包并上传到同一个 Release 草稿
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: otter-*
+          merge-multiple: true
+          path: dist
+      - name: 检查产物版本与架构，生成校验文件并上传
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          for platform in windows macos linux; do
+            case "$platform" in
+              windows) suffixes=(-setup.exe .zip) ;;
+              macos) suffixes=(.dmg) ;;
+              linux) suffixes=(.deb .rpm .tar.gz) ;;
+            esac
+            files=()
+            for arch in amd64 arm64; do
+              for suffix in "${suffixes[@]}"; do
+                asset="otter-$tag-$platform-$arch$suffix"
+                test -s "$asset" || { echo "缺少安装包：$asset"; exit 1; }
+                files+=("$asset")
+              done
+            done
+            sha256sum "${files[@]}" > "SHA256SUMS-$platform"
+          done
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --verify-tag --draft \
+              --title "Otter $tag" --generate-notes \
+              --notes '桌面 GUI 版。请安装包含 ffmpeg 和 ffprobe 的 FFmpeg，DEB/RPM 已声明系统依赖。Windows 和 macOS 均未签名。'
+          fi
+          gh release upload "$tag" otter-* SHA256SUMS-* --clobber
