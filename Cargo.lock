@@ -1665,7 +1665,7 @@ dependencies = [
 
 [[package]]
 name = "otter"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "otter-core",
  "otter-gui",
@@ -1701,7 +1701,7 @@ dependencies = [
 
 [[package]]
 name = "otter-gui"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "cpui",
  "otter-core",
