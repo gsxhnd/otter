@@ -6,12 +6,12 @@ use otter_core::model::{LogLevel, Status, Task};
 use otter_core::plan::subtitle::SubtitlePattern;
 use otter_core::plan::{TaskPlan, VideoBatch};
 use otter_core::store::StoreError;
-use otter_ffmpeg::command::{BatchTarget, build_track_job};
+use otter_ffmpeg::command::{BatchTarget, build_track_job, path_text};
 use otter_ffmpeg::media::StreamKind;
 use otter_ffmpeg::model::{Preset, SubtitleGroup, VideoBatchOption};
 
 use super::Engine;
-use super::source::{expand_home, extract_dir, task_inputs, task_output};
+use super::source::{expand_home, extract_dir, task_inputs, task_output, task_path};
 use crate::model::{ExtractDraft, FormSnapshot, TaskDraft, language_code, language_title};
 
 impl Engine {
@@ -123,8 +123,17 @@ impl TaskDraft {
         if source.as_os_str().is_empty() {
             return Err("请填写源目录或文件".into());
         }
-        let output = task_output(&source, &self.output);
-        let inputs = task_inputs(&source, &output, &self.checked_files)?;
+        let source = task_path(&source)?;
+        let output = task_output(&source, &self.output)?;
+        let checked = self
+            .checked_files
+            .iter()
+            .map(|path| task_path(path))
+            .collect::<Result<Vec<_>, _>>()?;
+        let inputs = task_inputs(&source, &output, &checked)?;
+        for input in inputs.iter() {
+            path_text(input)?;
+        }
         let Some(first) = inputs.first() else {
             return Err(format!("{} 下没有找到视频文件", source.display()));
         };
@@ -139,7 +148,11 @@ impl TaskDraft {
         let patterns = self.prepare_subtitles(&mut template)?;
         if self.add_fonts {
             self.validate_fonts(&inputs)?;
-            template.font_files.clone_from(&self.font_files);
+            template.font_files = self
+                .font_files
+                .iter()
+                .map(|path| task_path(path))
+                .collect::<Result<_, _>>()?;
         }
         let subtitle_count = patterns.len() + template.subtitles.len();
         let font_count = template.font_files.len();
@@ -169,9 +182,22 @@ impl TaskDraft {
             inputs.len(),
             preset.name
         );
-        task.source = source.to_string_lossy().into_owned();
-        task.output = output.to_string_lossy().into_owned();
-        task.task_form = Some(FormSnapshot::from_task_draft(self, &preset.id).to_task_form()?);
+        task.source = path_text(&source)?.to_owned();
+        task.output = path_text(&output)?.to_owned();
+        let mut snapshot = FormSnapshot::from_task_draft(self, &preset.id);
+        if let FormSnapshot::Task(form) = &mut snapshot {
+            form.source.clone_from(&task.source);
+            form.output.clone_from(&task.output);
+            form.checked_files.clone_from(&checked);
+            for field in std::iter::once(&mut form.fonts_dir)
+                .chain(form.groups.iter_mut().map(|group| &mut group.file))
+            {
+                if !field.trim().is_empty() {
+                    *field = path_text(&task_path(&expand_home(field))?)?.to_owned();
+                }
+            }
+        }
+        task.task_form = Some(snapshot.to_task_form()?);
         let task = plan.into_task(task, "—");
         logging::task_log(
             &task.id,
@@ -220,7 +246,7 @@ impl TaskDraft {
                     default_track: group.default,
                 });
             } else {
-                let subtitle = PathBuf::from(group.file.trim());
+                let subtitle = task_path(&expand_home(&group.file))?;
                 if !subtitle.is_file() {
                     return Err(format!("字幕 {row} 的文件不存在：{}", subtitle.display()));
                 }
@@ -263,6 +289,7 @@ impl ExtractDraft {
         if !self.video && !self.audio && !self.subtitle {
             return Err("至少选择一种要提取的流".into());
         }
+        let source = task_path(&source)?;
         let info = otter_ffmpeg::media::probe(&source)
             .map_err(|error| format!("无法探测源文件 {}: {error}", source.display()))?;
         let output_dir = extract_dir(&source);
@@ -306,9 +333,15 @@ impl ExtractDraft {
             .map_or_else(|| "extracted".into(), |n| n.to_string_lossy());
         let mut task = Task::new(id, format!("提取 · {name}"), "提取任务");
         task.summary = format!("提取 {} 条轨道 · 不重新编码", jobs.len());
-        task.source = source.to_string_lossy().into_owned();
-        task.output = output_dir.to_string_lossy().into_owned();
-        task.task_form = Some(FormSnapshot::Extract(self.clone()).to_task_form()?);
+        task.source = path_text(&source)?.to_owned();
+        task.output = path_text(&output_dir)?.to_owned();
+        task.task_form = Some(
+            FormSnapshot::Extract(Self {
+                source: task.source.clone(),
+                ..self.clone()
+            })
+            .to_task_form()?,
+        );
         let plan = TaskPlan::new(jobs, notes).map_err(|error| error.to_string())?;
         let task = plan.into_task(task, "—");
         logging::task_log(&task.id, None, LogLevel::Info, "提取任务已就绪，等待执行");

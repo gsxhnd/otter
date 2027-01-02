@@ -80,8 +80,9 @@ impl SourcePreview {
         self.receiver = Some(receiver);
         super::runtime_handle().spawn_blocking(move || {
             let source = expand_home(&source);
-            let output = task_output(&source, &output);
-            let files = task_inputs(&source, &output, &[]).ok().map(Cow::into_owned);
+            let files = task_output(&source, &output)
+                .and_then(|output| task_inputs(&source, &output, &[]).map(Cow::into_owned))
+                .ok();
             let _ = sender.send(files);
         });
     }
@@ -91,7 +92,16 @@ impl SourcePreview {
     }
 }
 
-pub(super) fn task_output(source: &Path, output: &str) -> PathBuf {
+/// 任务可能在另一个工作目录恢复。只补全绝对路径，不改变符号链接语义。
+pub(super) fn task_path(path: &Path) -> Result<PathBuf, String> {
+    otter_ffmpeg::command::path_text(path)?;
+    let path = std::path::absolute(path)
+        .map_err(|error| format!("无法解析路径 {}：{error}", path.display()))?;
+    otter_ffmpeg::command::path_text(&path)?;
+    Ok(path)
+}
+
+pub(super) fn task_output(source: &Path, output: &str) -> Result<PathBuf, String> {
     let path = if !output.trim().is_empty() {
         expand_home(output)
     } else if source.is_dir() {
@@ -103,7 +113,7 @@ pub(super) fn task_output(source: &Path, output: &str) -> PathBuf {
             .join("result")
     };
     // 目录扫描和实际执行应指向同一个输出目录。
-    std::path::absolute(&path).unwrap_or(path)
+    task_path(&path)
 }
 
 /// 提取任务的输出目录：源文件所在目录下的 `result/`，每条轨道写一个文件。

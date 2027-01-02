@@ -33,6 +33,30 @@ impl RunMode {
         if task.commands.is_empty() {
             return Err("该任务没有可执行命令".into());
         }
+        // 老任务未记录创建时的工作目录，不能按本次启动目录猜测源文件。
+        for argv in &task.commands {
+            for (i, pair) in argv.windows(2).enumerate() {
+                let virtual_input =
+                    pair[0] == "-i" && i >= 2 && argv[i - 2] == "-f" && argv[i - 1] == "lavfi";
+                if matches!(pair[0].as_str(), "-i" | "-attach")
+                    && !virtual_input
+                    && std::path::Path::new(&pair[1]).is_relative()
+                {
+                    return Err(format!(
+                        "旧任务含相对输入路径，请修改或重建任务：{}",
+                        pair[1]
+                    ));
+                }
+            }
+        }
+        if task
+            .outputs
+            .iter()
+            .any(|path| std::path::Path::new(path).is_relative())
+        {
+            return Err("旧任务含相对输出路径，请修改或重建任务".into());
+        }
+        otter_ffmpeg::command::check_snapshot_outputs(&task.outputs)?;
         let first = match self {
             Self::Resume => task
                 .subtasks

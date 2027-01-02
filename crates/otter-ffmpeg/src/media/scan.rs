@@ -212,16 +212,10 @@ mod scan_input_tests {
         touch(&dir.join("result/a.mp4"));
 
         let inputs = scan_inputs(&dir, "result").unwrap();
-        let names: Vec<String> = inputs
-            .iter()
-            .map(|path| {
-                path.strip_prefix(&dir)
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect();
-        assert_eq!(names, vec!["a.mp4".to_string(), "nested/b.mkv".to_string()]);
+        assert_eq!(
+            inputs,
+            [dir.join("a.mp4"), dir.join("nested").join("b.mkv")]
+        );
 
         let absolute = scan_inputs(&dir, dir.join("result")).unwrap();
         assert_eq!(absolute.len(), 2);

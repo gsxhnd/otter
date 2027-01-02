@@ -44,7 +44,7 @@ pub(crate) fn smart_dir_suggestions(
     let expanded = expand_home(raw);
     let mut out = Vec::new();
     let mut push = |path: PathBuf| {
-        if !out.contains(&path) {
+        if path.to_str().is_some() && !out.contains(&path) {
             out.push(path);
         }
     };
@@ -209,7 +209,7 @@ mod tests {
         let mut draft = TaskDraft::new("/videos/old", "/videos/old/result");
         draft.source = "/videos/new".into();
         sync_output_with_source(&mut draft, "/videos/old");
-        assert_eq!(draft.output, "/videos/new/result");
+        assert_eq!(Path::new(&draft.output), Path::new("/videos/new/result"));
 
         let mut custom = TaskDraft::new("/videos/old", "/custom/out");
         custom.source = "/videos/new".into();
@@ -222,7 +222,7 @@ mod tests {
         let mut draft = TaskDraft::new("/videos/clip.mp4", "/videos/result");
         draft.source = "/videos/clips/clip.mp4".into();
         sync_output_with_source(&mut draft, "/videos/clip.mp4");
-        assert_eq!(draft.output, "/videos/clips/result");
+        assert_eq!(Path::new(&draft.output), Path::new("/videos/clips/result"));
     }
 
     #[test]

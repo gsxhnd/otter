@@ -223,7 +223,7 @@ fn open_output_location(ui: &mut Ui<'_>, lang: crate::i18n::Lang, path: &str) {
         })
     };
     if let Some(directory) = directory.filter(|path| path.is_dir()) {
-        super::open_in_file_manager(directory, ui, lang);
+        super::open_in_file_manager(directory, ui);
     } else {
         ui.toast(tr(
             lang,

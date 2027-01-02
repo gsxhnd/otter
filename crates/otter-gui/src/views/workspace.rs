@@ -21,10 +21,8 @@ const FOLDER_DIALOG: &str = "workspace-folder-dialog";
 
 impl Shell {
     pub(super) fn workspace_page(&mut self, ui: &mut Ui<'_>, layout: &super::chrome::PaneLayout) {
-        if let Some(paths) = ui.file_dialog_result(FOLDER_DIALOG)
-            && let Some(path) = paths.first()
-        {
-            self.apply_workspace_path(ui, path.clone());
+        if let Some(path) = super::chosen_path(ui, FOLDER_DIALOG, self.settings.lang) {
+            self.apply_workspace_path(ui, path);
         }
         self.workspace_toolbar(ui, layout);
         let events = self.workspace_panels(ui, layout.width);
@@ -128,7 +126,7 @@ impl Shell {
                     .directory(self.engine.workspace_dir.clone()),
             ),
             PathBarAction::OpenFolder => {
-                super::open_in_file_manager(&self.engine.workspace_dir, ui, lang)
+                super::open_in_file_manager(&self.engine.workspace_dir, ui)
             }
             PathBarAction::CopyPath => {
                 ui.copy_text(self.engine.workspace_dir.to_string_lossy().into_owned());

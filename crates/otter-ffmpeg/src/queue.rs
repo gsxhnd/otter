@@ -239,16 +239,42 @@ mod tests {
             .unwrap()
     }
 
+    /// 用测试程序本身作子进程，所有平台都不依赖额外的命令解释器。
+    fn fixture_command(action: &str) -> Vec<String> {
+        vec![
+            std::env::current_exe()
+                .unwrap()
+                .into_os_string()
+                .into_string()
+                .unwrap(),
+            "--exact".into(),
+            "queue::tests::process_fixture".into(),
+            "--".into(),
+            "otter-fixture".into(),
+            action.into(),
+            "PLACEHOLDER".into(),
+        ]
+    }
+
+    #[test]
+    fn process_fixture() {
+        let mut args = std::env::args().skip_while(|arg| arg != "--").skip(1);
+        if args.next().as_deref() != Some("otter-fixture") {
+            return;
+        }
+        match args.next().unwrap().as_str() {
+            "success" => {}
+            "failure" => std::process::exit(2),
+            "wait" => std::thread::sleep(std::time::Duration::from_secs(5)),
+            text => std::fs::write(args.next().unwrap(), text).unwrap(),
+        }
+    }
+
     #[test]
     fn successful_process_reports_started_and_finished() {
         let runtime = test_runtime();
         let (tx, rx) = mpsc::channel();
-        let handle = spawn(
-            runtime.handle(),
-            "task-1",
-            vec!["sh".into(), "-c".into(), "echo hello".into()],
-            tx,
-        );
+        let handle = spawn(runtime.handle(), "task-1", fixture_command("success"), tx);
         handle.join();
         let events = collect(rx);
         assert!(matches!(events.first(), Some(QueueEvent::Started { .. })));
@@ -259,12 +285,7 @@ mod tests {
     fn failing_process_reports_failure_with_exit_code() {
         let runtime = test_runtime();
         let (tx, rx) = mpsc::channel();
-        let handle = spawn(
-            runtime.handle(),
-            "task-2",
-            vec!["sh".into(), "-c".into(), "echo boom >&2; exit 2".into()],
-            tx,
-        );
+        let handle = spawn(runtime.handle(), "task-2", fixture_command("failure"), tx);
         handle.join();
         let events = collect(rx);
         assert!(
@@ -276,12 +297,7 @@ mod tests {
     fn stop_kills_a_running_process_and_reports_cancelled() {
         let runtime = test_runtime();
         let (tx, rx) = mpsc::channel();
-        let handle = spawn(
-            runtime.handle(),
-            "task-3",
-            vec!["sh".into(), "-c".into(), "sleep 5".into()],
-            tx,
-        );
+        let handle = spawn(runtime.handle(), "task-3", fixture_command("wait"), tx);
         std::thread::sleep(std::time::Duration::from_millis(50));
         handle.stop();
         handle.join();
@@ -308,8 +324,8 @@ mod tests {
         let runtime = test_runtime();
         let (tx, rx) = mpsc::channel();
         let jobs = vec![
-            QueueJob::command(vec!["sh".into(), "-c".into(), "echo first".into()]),
-            QueueJob::command(vec!["sh".into(), "-c".into(), "echo second".into()]),
+            QueueJob::command(fixture_command("success")),
+            QueueJob::command(fixture_command("success")),
         ];
         let handle = spawn_jobs(runtime.handle(), "multi", jobs, tx);
         handle.join();
@@ -341,13 +357,7 @@ mod tests {
         let runtime = test_runtime();
         let dir = temp_dir("commit");
         let final_path = dir.join("result").join("out.txt");
-        let argv = vec![
-            "sh".into(),
-            "-c".into(),
-            "printf hello > \"$1\"".into(),
-            "sh".into(),
-            "PLACEHOLDER".into(),
-        ];
+        let argv = fixture_command("hello");
         let (tx, rx) = mpsc::channel();
         let handle = spawn_jobs(
             runtime.handle(),
@@ -366,7 +376,7 @@ mod tests {
         let leftovers: Vec<_> = std::fs::read_dir(final_path.parent().unwrap())
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".otter-"))
             .collect();
         assert!(leftovers.is_empty(), "temp file must be renamed away");
     }
@@ -377,13 +387,7 @@ mod tests {
         let dir = temp_dir("exists");
         let final_path = dir.join("out.txt");
         std::fs::write(&final_path, b"old").unwrap();
-        let argv = vec![
-            "sh".into(),
-            "-c".into(),
-            "printf new > \"$1\"".into(),
-            "sh".into(),
-            "PLACEHOLDER".into(),
-        ];
+        let argv = fixture_command("new");
         let (tx, rx) = mpsc::channel();
         let handle = spawn_jobs(
             runtime.handle(),
@@ -401,7 +405,7 @@ mod tests {
         let leftovers: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".otter-"))
             .collect();
         assert!(leftovers.is_empty(), "failed job must clean temp file");
     }
@@ -412,13 +416,7 @@ mod tests {
         let dir = temp_dir("overwrite");
         let final_path = dir.join("out.txt");
         std::fs::write(&final_path, b"old").unwrap();
-        let argv = vec![
-            "sh".into(),
-            "-c".into(),
-            "printf new > \"$1\"".into(),
-            "sh".into(),
-            "PLACEHOLDER".into(),
-        ];
+        let argv = fixture_command("new");
         let (tx, rx) = mpsc::channel();
         let handle = spawn_jobs(
             runtime.handle(),

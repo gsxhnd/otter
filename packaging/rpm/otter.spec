@@ -14,6 +14,7 @@ Source2:        otter.desktop
 Requires:       ffmpeg
 Requires:       fontconfig
 Requires:       xdg-utils
+Requires:       (zenity or kdialog or xdg-desktop-portal-gtk or xdg-desktop-portal-kde or xdg-desktop-portal-gnome)
 
 %description
 基于 FFmpeg 的视频批处理工具，提供 Rust 桌面界面（GUI）。

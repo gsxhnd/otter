@@ -124,6 +124,7 @@ impl App for Shell {
 
         // 后台线程回报的队列事件与探测结果在这里汇入界面状态。
         self.engine.drain();
+        crate::views::report_open_results(ui, self.settings.lang);
         if self.engine.is_active() || self.engine.background_pending() {
             ui.request_repaint_after(std::time::Duration::from_millis(200));
         }

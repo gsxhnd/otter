@@ -54,33 +54,26 @@ fn split_crumbs(path: &Path, max_visible: usize) -> Vec<Crumb> {
     let mut crumbs: Vec<Crumb> = Vec::new();
     let mut acc = PathBuf::new();
 
-    for component in path.components() {
-        match component {
-            Component::RootDir => {
-                acc.push(component.as_os_str());
-                crumbs.push(Crumb {
-                    label: "/".to_string(),
-                    path: acc.clone(),
-                });
+    let mut components = path.components().peekable();
+    while let Some(component) = components.next() {
+        acc.push(component.as_os_str());
+        let label = match component {
+            Component::Prefix(_) => {
+                // Windows 的 C: 是盘符相对路径；根分隔符必须与盘符或共享名一起跳转。
+                if matches!(components.peek(), Some(Component::RootDir)) {
+                    components.next();
+                    acc.push(std::path::MAIN_SEPARATOR_STR);
+                }
+                acc.to_string_lossy().into_owned()
             }
-            Component::Prefix(prefix) => {
-                acc.push(prefix.as_os_str());
-                crumbs.push(Crumb {
-                    label: prefix.as_os_str().to_string_lossy().into_owned(),
-                    path: acc.clone(),
-                });
-            }
-            Component::Normal(part) => {
-                acc.push(part);
-                crumbs.push(Crumb {
-                    label: part.to_string_lossy().into_owned(),
-                    path: acc.clone(),
-                });
-            }
-            Component::CurDir | Component::ParentDir => {
-                acc.push(component.as_os_str());
-            }
-        }
+            Component::RootDir => "/".to_string(),
+            Component::Normal(part) => part.to_string_lossy().into_owned(),
+            Component::CurDir | Component::ParentDir => continue,
+        };
+        crumbs.push(Crumb {
+            label,
+            path: acc.clone(),
+        });
     }
 
     if crumbs.len() > max_visible {
@@ -423,6 +416,19 @@ fn edit_path(
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_roots_include_the_separator() {
+        for root in [r"C:\", r"\\server\share\"] {
+            let path = Path::new(root).join("clips");
+            let crumbs = split_crumbs(&path, 5);
+            assert_eq!(crumbs.len(), 2);
+            assert_eq!(crumbs[0].path, Path::new(root));
+            assert!(crumbs[0].path.is_absolute());
+            assert_eq!(crumbs[1].path, path);
+        }
+    }
+
     #[test]
     fn splits_unix_absolute_path_into_cumulative_crumbs() {
         let crumbs = split_crumbs(Path::new("/var/folders/tt/workspace"), 5);
@@ -592,7 +598,8 @@ mod tests {
             key(&mut ctx, &mut target, &mut app, &mut time, Key::Tab);
         }
         key(&mut ctx, &mut target, &mut app, &mut time, Key::Enter);
-        assert_eq!(app.action, PathBarAction::Jump(PathBuf::from("/")));
-        assert_ne!(dir, PathBuf::from("/"));
+        let root = dir.ancestors().last().unwrap();
+        assert_eq!(app.action, PathBarAction::Jump(root.to_path_buf()));
+        assert_ne!(dir, root);
     }
 }

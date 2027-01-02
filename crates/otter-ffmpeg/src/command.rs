@@ -16,7 +16,7 @@ pub use display::format_command;
 
 pub use extract::{build_remove_tracks_job, build_track_job, supports_track};
 pub(crate) use paths::path_key as scan_path_key;
-pub use paths::{check_output, finish_plan, input_paths};
+pub use paths::{check_output, check_snapshot_outputs, finish_plan, input_paths, path_text};
 
 /// 将预设转换成与执行参数一致的文本，供界面展示或编辑。
 pub fn preset_args(preset: &Preset) -> String {
@@ -45,13 +45,18 @@ fn base_args(overwrite: bool) -> Vec<String> {
     .into()
 }
 
-fn append_attachment(args: &mut Vec<String>, font: &std::path::Path, index: usize) {
+fn append_attachment(
+    args: &mut Vec<String>,
+    font: &std::path::Path,
+    index: usize,
+) -> Result<(), String> {
     args.extend([
         "-attach".into(),
-        font.to_string_lossy().into_owned(),
+        path_text(font)?.to_owned(),
         format!("-metadata:s:t:{index}"),
         "mimetype=application/x-truetype-font".into(),
     ]);
+    Ok(())
 }
 
 pub fn output_arg_index(argv: &[String]) -> usize {
@@ -67,7 +72,13 @@ pub fn output_arg_index(argv: &[String]) -> usize {
 /// - 转码、字幕、字体内嵌合并到同一条命令；
 /// - 不经过 shell，返回的每一项就是 argv 的一个参数；
 /// - 默认禁止覆盖输出，显式 overwrite 才加 -y，否则加 -n。
+///
+/// 路径无法编码时返回空命令；需要具体错误时使用 `try_build_command`。
 pub fn build_command(option: &VideoBatchOption) -> Vec<String> {
+    try_build_command(option).unwrap_or_default()
+}
+
+pub fn try_build_command(option: &VideoBatchOption) -> Result<Vec<String>, String> {
     build_command_for(option, &option.input, &option.output, 0)
 }
 
@@ -76,15 +87,15 @@ fn build_command_for(
     input: &std::path::Path,
     output: &std::path::Path,
     existing_attachments: usize,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let mut args = base_args(option.overwrite);
 
     // 输入先于所有编码选项。
     args.push("-i".to_string());
-    args.push(input.to_string_lossy().into_owned());
+    args.push(path_text(input)?.to_owned());
     for group in &option.subtitles {
         args.push("-i".to_string());
-        args.push(group.subtitle.to_string_lossy().into_owned());
+        args.push(path_text(&group.subtitle)?.to_owned());
     }
 
     // 新字幕放在原字幕前，元数据序号无需依赖原始字幕的数量。
@@ -152,11 +163,11 @@ fn build_command_for(
         .chain(extra_fonts.iter())
         .enumerate()
     {
-        append_attachment(&mut args, font, existing_attachments + index);
+        append_attachment(&mut args, font, existing_attachments + index)?;
     }
 
-    args.push(output.to_string_lossy().into_owned());
-    args
+    args.push(path_text(output)?.to_owned());
+    Ok(args)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -183,10 +194,15 @@ fn source_ext(input: &std::path::Path, fallback: &str) -> String {
 }
 
 /// 提取任务：只重新封装勾选的流，不重新编码视频与音频。
+/// 路径无法编码时返回空命令；需要具体错误时使用 `try_build_extract_command`。
 pub fn build_extract_command(option: &ExtractOption) -> Vec<String> {
+    try_build_extract_command(option).unwrap_or_default()
+}
+
+pub fn try_build_extract_command(option: &ExtractOption) -> Result<Vec<String>, String> {
     let mut args = base_args(option.overwrite);
     args.push("-i".to_string());
-    args.push(option.input.to_string_lossy().into_owned());
+    args.push(path_text(&option.input)?.to_owned());
 
     if option.video {
         args.push("-map".to_string());
@@ -204,11 +220,11 @@ pub fn build_extract_command(option: &ExtractOption) -> Vec<String> {
     args.push("copy".to_string());
 
     for (index, font) in option.fonts.iter().enumerate() {
-        append_attachment(&mut args, font, index);
+        append_attachment(&mut args, font, index)?;
     }
 
-    args.push(option.output.to_string_lossy().into_owned());
-    args
+    args.push(path_text(&option.output)?.to_owned());
+    Ok(args)
 }
 
 #[cfg(test)]
@@ -372,7 +388,25 @@ mod batch_tests {
                 .any(|w| w[0] == "-i" && w[1] == "/videos/b.mp4")
         );
         assert_ne!(plan[0].argv, plan[1].argv);
-        assert_eq!(plan[0].argv.last().unwrap(), "result/a.mp4");
-        assert_eq!(plan[1].argv.last().unwrap(), "result/b.mp4");
+        assert_eq!(PathBuf::from(plan[0].argv.last().unwrap()), plan[0].output);
+        assert_eq!(PathBuf::from(plan[1].argv.last().unwrap()), plan[1].output);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod path_encoding_tests {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn invalid_paths_never_become_lossy_command_arguments() {
+        let invalid = std::ffi::OsStr::from_bytes(b"video-\xff.mkv");
+        let video = VideoBatchOption::new(invalid, "out.mkv", Preset::new("p", "测试"));
+        assert!(try_build_command(&video).unwrap_err().contains("UTF-8"));
+        assert!(build_command(&video).is_empty());
+        let mut extract = ExtractOption::new("in.mkv", "out.mkv");
+        extract.fonts.push(invalid.into());
+        assert!(try_build_extract_command(&extract).is_err());
+        assert!(build_extract_command(&extract).is_empty());
     }
 }

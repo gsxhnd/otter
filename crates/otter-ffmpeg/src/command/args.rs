@@ -58,47 +58,44 @@ pub fn parse_advance(raw: &str) -> Result<Vec<String>, String> {
     let mut current = String::new();
     let mut in_single = false;
     let mut in_double = false;
-    let mut escaped = false;
     let mut has_token = false;
-    for ch in raw.chars() {
-        if escaped {
-            current.push(ch);
-            has_token = true;
-            escaped = false;
-            continue;
-        }
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
         if in_single {
             if ch == '\'' {
                 in_single = false;
             } else {
                 current.push(ch);
             }
-            has_token = true;
             continue;
         }
-        if in_double {
-            match ch {
-                '"' => in_double = false,
-                '\\' => escaped = true,
-                _ => current.push(ch),
-            }
+        if ch == '\\' {
+            // 只消费明确的转义；路径分隔符、UNC 前缀和滤镜的反斜杠原样保留。
+            let next = chars.peek().copied();
+            let escape = match next {
+                Some('"') => true,
+                Some('\\') => !current.is_empty() && !current.ends_with('='),
+                Some(c) => !in_double && (c == '\'' || c.is_whitespace()),
+                None => false,
+            };
+            current.push(if escape {
+                chars.next().unwrap_or(ch)
+            } else {
+                ch
+            });
             has_token = true;
             continue;
         }
         match ch {
-            '\\' => {
-                escaped = true;
+            '"' => {
+                in_double = !in_double;
                 has_token = true;
             }
-            '\'' => {
+            '\'' if !in_double => {
                 in_single = true;
                 has_token = true;
             }
-            '"' => {
-                in_double = true;
-                has_token = true;
-            }
-            c if c.is_whitespace() => {
+            c if !in_double && c.is_whitespace() => {
                 if has_token {
                     args.push(std::mem::take(&mut current));
                     has_token = false;
@@ -109,9 +106,6 @@ pub fn parse_advance(raw: &str) -> Result<Vec<String>, String> {
                 has_token = true;
             }
         }
-    }
-    if escaped {
-        return Err("高级参数末尾有未完成的转义".into());
     }
     if in_single || in_double {
         return Err("高级参数引号未闭合".into());
@@ -142,4 +136,27 @@ fn validate_advance_args(args: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_drive_paths_unc_and_explicit_escapes() {
+        for (raw, expected) in [
+            (
+                r#"-passlogfile "D:\My Videos\logs\encode""#,
+                r"D:\My Videos\logs\encode",
+            ),
+            (r"-passlogfile D:\Videos\logs", r"D:\Videos\logs"),
+            (r"-passlogfile \\server\share\logs", r"\\server\share\logs"),
+            (r#"-passlogfile "D:\\Videos\\logs""#, r"D:\Videos\logs"),
+            (r#"-metadata "title=\"hello\"""#, r#"title="hello""#),
+            (r"-metadata title=two\ words", "title=two words"),
+            (r"-vf scale=min(1280\,iw):-2", r"scale=min(1280\,iw):-2"),
+        ] {
+            assert_eq!(parse_advance(raw).unwrap()[1], expected);
+        }
+    }
 }

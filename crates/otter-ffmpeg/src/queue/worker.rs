@@ -128,7 +128,15 @@ async fn run_jobs(
                     return;
                 }
             };
-            argv[output_index] = temp.to_string_lossy().into_owned();
+            let Ok(path) = crate::command::path_text(&temp) else {
+                OutputCommit::cleanup(&temp);
+                let _ = events.send(QueueEvent::Failed {
+                    task_id,
+                    message: "临时输出路径不是有效的 UTF-8".into(),
+                });
+                return;
+            };
+            argv[output_index] = path.to_owned();
             if is_ffmpeg(&argv[0]) {
                 // 这里只覆盖本次独占创建的临时文件；正式文件仍由提交器保护。
                 if let Some(flag) = argv
@@ -151,7 +159,7 @@ async fn run_jobs(
             total,
         });
 
-        // 只有 ffmpeg 才注入 -progress；其它程序（如测试里的 sh）保持原样。
+        // 只有 ffmpeg 才注入 -progress；其它程序保持原样。
         let wants_progress = is_ffmpeg(&argv[0]);
         let mut command = media::media_command_tokio(&argv[0]);
         if wants_progress {

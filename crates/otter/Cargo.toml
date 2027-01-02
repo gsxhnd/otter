@@ -32,6 +32,7 @@ package-name = "otter"
 section = "video"
 depends = [
     "libc6 (>= 2.35)", "libgcc-s1", "ffmpeg", "xdg-utils", "fontconfig",
+    "zenity | kdialog | xdg-desktop-portal-gtk | xdg-desktop-portal-kde | xdg-desktop-portal-gnome",
     "libx11-6", "libx11-xcb1", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0",
     "libwayland-client0",
 ]

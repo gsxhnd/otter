@@ -681,3 +681,53 @@ fn editing_a_task_keeps_only_the_new_plan_logs() {
     assert!(saved.logs.iter().any(|log| log.text.contains("ass")));
     assert!(!saved.logs.iter().any(|log| log.text.contains("srt")));
 }
+
+#[test]
+fn relative_task_paths_are_fixed_in_commands_and_forms() {
+    let (mut engine, dir) = test_engine("absolute");
+    let mut draft = TaskDraft::new("Cargo.toml", "output");
+    draft.add_subtitle = true;
+    draft.groups.push(SubtitleDraft {
+        same_name: false,
+        file: "Cargo.toml".into(),
+        ..crate::app::empty_subtitle_group()
+    });
+    let id = engine.save_task(&draft, None).unwrap();
+    let task = engine.task(&id).unwrap();
+    assert!(otter_ffmpeg::command::input_paths(&task.command).all(|p| p.is_absolute()));
+    assert!(std::path::Path::new(&task.outputs[0]).is_absolute());
+    let Some(FormSnapshot::Task(form)) =
+        FormSnapshot::from_task_form(task.task_form.as_ref().unwrap())
+    else {
+        panic!("未保存表单")
+    };
+    assert_eq!(form.source, task.source);
+    assert_eq!(form.output, task.output);
+    assert!(std::path::Path::new(&form.groups[0].file).is_absolute());
+    let mut task = task.clone();
+    let input = task.commands[0].iter().position(|arg| arg == "-i").unwrap() + 1;
+    task.commands[0][input] = "clip.mkv".into();
+    engine.tasks = vec![task];
+    assert!(engine.rerun(&id).unwrap_err().contains("相对输入路径"));
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn directory_task_rejects_non_utf8_inputs_before_saving() {
+    use std::os::unix::ffi::OsStrExt;
+    let (mut engine, dir) = test_engine("non-utf8");
+    fs::write(
+        dir.join(std::ffi::OsStr::from_bytes(b"a\xff.mp4")),
+        b"video",
+    )
+    .unwrap();
+    let draft = TaskDraft::new(dir.to_str().unwrap(), "");
+    assert!(
+        engine
+            .save_task(&draft, None)
+            .unwrap_err()
+            .contains("UTF-8")
+    );
+    assert!(engine.tasks.is_empty());
+}

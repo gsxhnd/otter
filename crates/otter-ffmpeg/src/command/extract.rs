@@ -131,6 +131,8 @@ pub fn build_track_job(
         // 而不是跟着源视频落进 .mkv。
         allowed[0].into()
     };
+    super::path_text(input)?;
+    super::path_text(output_dir)?;
     let stem = input.file_stem().unwrap_or_default().to_string_lossy();
     let index = stream.index;
     let output: PathBuf = output_dir.join(format!("{stem}.{letter}{index}.{suffix}"));
@@ -183,6 +185,8 @@ pub fn build_remove_tracks_job<'a>(
     indices.sort_unstable();
     indices.dedup();
     let suffix = super::source_ext(input, input_format);
+    super::path_text(input)?;
+    super::path_text(output_dir)?;
     let stem = input.file_stem().unwrap_or_default().to_string_lossy();
     let output = output_dir.join(format!("{stem}.{suffix}"));
     let input_text = input.to_string_lossy().into_owned();

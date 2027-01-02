@@ -52,6 +52,13 @@ impl Engine {
 
     pub fn set_workspace_dir(&mut self, dir: impl Into<PathBuf>) -> bool {
         let dir = dir.into();
+        let dir = match super::source::task_path(&dir) {
+            Ok(dir) => dir,
+            Err(error) => {
+                self.status = error;
+                return false;
+            }
+        };
         if !dir.is_dir() {
             self.status = format!("目录不存在: {}", dir.display());
             return false;

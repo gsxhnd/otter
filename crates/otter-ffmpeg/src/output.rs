@@ -61,20 +61,14 @@ impl OutputCommit {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        let stem = self
-            .final_path
-            .file_stem()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "output".into());
         let extension = self
             .final_path
             .extension()
-            .map(|e| e.to_string_lossy().into_owned());
+            .filter(|ext| !ext.is_empty())
+            .unwrap_or_else(|| "tmp".as_ref());
         let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let name = match extension {
-            Some(extension) => format!(".otter-{stem}-{}-{seq}.{extension}", std::process::id()),
-            None => format!(".otter-{stem}-{}-{seq}.tmp", std::process::id()),
-        };
+        let mut name = std::ffi::OsString::from(format!(".otter-{}-{seq}.", std::process::id()));
+        name.push(extension);
         parent.join(name)
     }
 
@@ -148,8 +142,24 @@ fn move_without_replace(temp: &Path, output: &Path) -> std::io::Result<()> {
 fn move_without_replace(temp: &Path, output: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
-    let temp: Vec<u16> = temp.as_os_str().encode_wide().chain([0]).collect();
-    let output: Vec<u16> = output.as_os_str().encode_wide().chain([0]).collect();
+    // 由标准库解析父目录得到扩展长度路径（含 UNC），保留最后的文件名，
+    // 避免跟随目标符号链接或要求尚未提交的目标已存在。
+    fn wide_path(path: &Path) -> std::io::Result<Vec<u16>> {
+        let absolute = std::path::absolute(path)?;
+        let parent = absolute.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+        let name = absolute
+            .file_name()
+            .ok_or(std::io::ErrorKind::InvalidInput)?;
+        let path = parent.canonicalize()?.join(name);
+        let mut wide = path.as_os_str().encode_wide().collect::<Vec<_>>();
+        if wide.contains(&0) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        wide.push(0);
+        Ok(wide)
+    }
+    let temp = wide_path(temp)?;
+    let output = wide_path(output)?;
     // 参数是本作用域内的以 NUL 结尾的路径；未设置允许替换的标志。
     if unsafe { MoveFileExW(temp.as_ptr(), output.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
         Err(std::io::Error::last_os_error())
@@ -163,6 +173,28 @@ mod tests {
     use super::*;
 
     use crate::test_support::temp_dir;
+
+    #[cfg(windows)]
+    #[test]
+    fn no_replace_handles_paths_longer_than_max_path() {
+        let dir = temp_dir("windows-long");
+        let nested = dir
+            .join("a".repeat(120))
+            .join("b".repeat(120))
+            .join("clips");
+        let output = nested.join("movie.mp4");
+        let mut commit = OutputCommit::new(&output, false);
+        commit.prepare_parent().unwrap();
+        let temp = commit.reserve_temp().unwrap();
+        std::fs::write(&temp, b"video").unwrap();
+        commit.commit(&temp).unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"video");
+        let temp = commit.reserve_temp().unwrap();
+        std::fs::write(&temp, b"replacement").unwrap();
+        assert!(matches!(commit.commit(&temp), Err(OutputError::Exists(_))));
+        assert_eq!(std::fs::read(output).unwrap(), b"video");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn writes_temp_then_commits_to_final() {
@@ -224,8 +256,9 @@ mod tests {
     #[test]
     fn temp_path_keeps_the_final_extension() {
         let dir = temp_dir("ext");
-        let commit = OutputCommit::new(dir.join("out.mp4"), false);
+        let commit = OutputCommit::new(dir.join(format!("{}.mp4", "x".repeat(250))), false);
         let temp = commit.temp_path();
+        assert!(temp.file_name().unwrap().len() < 64);
         assert_eq!(temp.extension().and_then(|e| e.to_str()), Some("mp4"));
         assert_eq!(temp.parent(), Some(dir.as_path()));
 

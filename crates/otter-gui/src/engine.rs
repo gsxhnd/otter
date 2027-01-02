@@ -141,7 +141,7 @@ impl Engine {
             .ok()
             .flatten()
             .map(PathBuf::from)
-            .filter(|path| path.is_dir())
+            .filter(|path| path.is_absolute() && path.is_dir())
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
         self.rescan_workspace();
     }

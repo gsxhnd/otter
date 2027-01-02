@@ -31,6 +31,12 @@ fn confirm_delete(
 impl Shell {
     /// 右键指定的源文件优先；从工作区工具栏新建时才采用勾选清单。
     pub fn open_new_task(&mut self, ui: &mut Ui<'_>, source: Option<&Path>) {
+        if let Err(error) =
+            otter_ffmpeg::command::path_text(source.unwrap_or(&self.engine.workspace_dir))
+        {
+            ui.toast(error).danger();
+            return;
+        }
         self.draft = TaskDraft::for_workspace(&self.engine.workspace_dir, source);
         if source.is_none() && self.page == Page::Workspace {
             self.draft.checked_files = self
@@ -49,7 +55,16 @@ impl Shell {
             .filter(|_| self.page == Page::Workspace)
             .map(|file| file.path.as_path());
         let source = source.or(focused).unwrap_or_else(|| Path::new(""));
-        self.extract = ExtractDraft::new(&source.to_string_lossy());
+        let Ok(source) = otter_ffmpeg::command::path_text(source) else {
+            ui.toast(tr(
+                self.settings.lang,
+                "源文件名不是有效的 UTF-8，请重命名后重试",
+                "Rename the source file to a valid UTF-8 name",
+            ))
+            .danger();
+            return;
+        };
+        self.extract = ExtractDraft::new(source);
         self.open_create_dialog(ui, EXTRACT_TASK);
     }
 

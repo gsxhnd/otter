@@ -37,11 +37,16 @@ pub fn main_job(
         target.join(format!("{stem}.{format}"))
     };
     let attachments = info.map_or(0, |media| media.streams_of(StreamKind::Attachment).count());
+    let argv = build_command_for(template, input, &output, attachments);
+    let (argv, notes) = match argv {
+        Ok(argv) => (argv, Vec::new()),
+        Err(error) => (Vec::new(), vec![error]),
+    };
     PlannedJob {
-        argv: build_command_for(template, input, &output, attachments),
+        argv,
         output,
         label: String::new(),
-        notes: Vec::new(),
+        notes,
     }
 }
 
@@ -82,6 +87,10 @@ fn plan_batch(
     output_target: &Path,
     target: BatchTarget,
 ) -> Result<(Vec<PlannedJob>, Vec<String>), String> {
+    super::path_text(output_target)?;
+    for path in inputs {
+        super::path_text(path)?;
+    }
     let single_file = target.is_single_file(inputs, output_target);
     let checked_directory = target == BatchTarget::Directory;
     let mut jobs = Vec::new();
@@ -147,6 +156,9 @@ fn plan_batch(
         all_notes.extend(notes.iter().cloned());
         if needs_main {
             let mut job = main_job(template, input, output_target, single_file, probed.as_ref());
+            if job.argv.is_empty() {
+                return Err(job.notes.join("；"));
+            }
             job.notes = notes;
             jobs.push(job);
         }

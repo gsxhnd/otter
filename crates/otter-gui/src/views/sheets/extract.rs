@@ -19,10 +19,8 @@ pub fn extract_form(
     workspace: &Path,
     mode: SubmitMode,
 ) -> FormAction {
-    if let Some(paths) = ui.file_dialog_result(VIDEO_DIALOG)
-        && let Some(path) = paths.first()
-    {
-        draft.source = path.to_string_lossy().into_owned();
+    if let Some(path) = crate::views::chosen_path(ui, VIDEO_DIALOG, lang) {
+        draft.source = path.display().to_string();
     }
     let t = ui.theme();
     scroll_options(ui, |ui| {

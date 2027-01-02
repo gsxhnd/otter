@@ -13,6 +13,7 @@ pub use command::{
     BatchTarget, PlannedJob, build_batch_plan, build_command, build_extract_command,
     build_remove_tracks_job, build_track_job, format_command, main_job, output_arg_index,
     parse_advance, plan_batch_target, plan_directory_batch, preset_args, supports_track,
+    try_build_command, try_build_extract_command,
 };
 pub use media::{
     DirListing, MediaInfo, ProbeError, StreamInfo, StreamKind, format_bitrate, format_duration,
