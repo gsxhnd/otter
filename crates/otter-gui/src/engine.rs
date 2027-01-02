@@ -21,7 +21,7 @@ use otter_core::model::Task;
 use otter_core::presets::builtin_presets;
 use otter_core::store::Store;
 use otter_ffmpeg::Preset;
-use otter_ffmpeg::media::{DirListing, MediaInfo};
+use otter_ffmpeg::media::{DirListing, MediaInfo, VideoEncoders};
 use otter_ffmpeg::queue::QueueEvent;
 
 /// 共享的后台 tokio runtime：队列执行、探测、预览与扫描都在这里运行。
@@ -52,6 +52,8 @@ pub struct Engine {
     pub store: Store,
     pub tasks: Vec<Task>,
     pub presets: Vec<Preset>,
+    pub encoders: Option<VideoEncoders>,
+    encoder_rx: Option<tokio::sync::oneshot::Receiver<VideoEncoders>>,
     pub workspace_dir: PathBuf,
     /// 已加载目录里的视频文件（随目录展开逐步增加）。
     pub files: Vec<PathBuf>,
@@ -83,6 +85,8 @@ impl Engine {
             store,
             tasks: Vec::new(),
             presets: Vec::new(),
+            encoders: None,
+            encoder_rx: None,
             workspace_dir: PathBuf::from("."),
             files: Vec::new(),
             workspace_dirs: HashMap::new(),
@@ -146,8 +150,36 @@ impl Engine {
         self.rescan_workspace();
     }
 
+    pub fn detect_encoders(&mut self) {
+        if self.encoder_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.encoder_rx = Some(rx);
+        runtime_handle().spawn(async move {
+            let _ = tx.send(VideoEncoders::detect().await);
+        });
+    }
+
+    fn drain_encoders(&mut self) {
+        use tokio::sync::oneshot::error::TryRecvError;
+        let Some(rx) = &mut self.encoder_rx else {
+            return;
+        };
+        self.encoders = Some(match rx.try_recv() {
+            Ok(encoders) => encoders,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Closed) => VideoEncoders::default(),
+        });
+        self.encoder_rx = None;
+    }
+
+    pub fn detecting_encoders(&self) -> bool {
+        self.encoder_rx.is_some()
+    }
+
     pub fn background_pending(&self) -> bool {
-        !self.probing.is_empty() || self.frame_preview.is_pending()
+        self.detecting_encoders() || !self.probing.is_empty() || self.frame_preview.is_pending()
     }
 
     /// 执行事件已生效，保存失败时保留最新进度并记录错误。

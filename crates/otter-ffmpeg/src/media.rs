@@ -1,3 +1,4 @@
+mod encoders;
 mod format;
 mod probe;
 mod scan;
@@ -5,6 +6,7 @@ mod scan;
 use serde::{Deserialize, Serialize};
 use std::process::{Command, Stdio};
 
+pub use encoders::{EncoderIssue, VideoEncoders};
 pub use format::{format_bitrate, format_duration, format_elapsed, format_size};
 pub use probe::{ProbeError, parse_frame_rate, probe};
 pub use scan::{DirListing, scan_dir, scan_fonts, scan_inputs, scan_inputs_with, scan_videos};

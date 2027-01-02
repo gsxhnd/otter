@@ -151,8 +151,11 @@ fn form_footer(
     hint: &str,
     mode: SubmitMode,
     icon: IconName,
+    blocked: Option<&str>,
 ) -> FormAction {
-    let hint = if mode == SubmitMode::Edit {
+    let hint = if let Some(reason) = blocked {
+        reason
+    } else if mode == SubmitMode::Edit {
         tr(
             lang,
             "保存后重新排队，已有文件按覆盖设置处理。",
@@ -186,7 +189,13 @@ fn form_footer(
                 if ui.button(tr(lang, "取消", "Cancel")).outline().clicked() {
                     action = FormAction::Cancel;
                 }
-                if ui.button(submit_label).icon(icon).primary().clicked() {
+                if ui
+                    .button(submit_label)
+                    .icon(icon)
+                    .primary()
+                    .disabled(blocked.is_some())
+                    .clicked()
+                {
                     action = FormAction::Submit;
                 }
             });

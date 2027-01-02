@@ -7,9 +7,21 @@ pub(crate) fn append_encoding(args: &mut Vec<String>, preset: &Preset) {
     } else {
         args.push("-c:v".to_string());
         args.push(preset.codec.clone());
-        if !preset.speed.is_empty() {
+        let speed = match preset.codec.as_str() {
+            "h264_videotoolbox" | "hevc_videotoolbox" | "prores_ks" => "",
+            "hevc_nvenc" | "h264_nvenc" => match preset.speed.as_str() {
+                "ultrafast" => "p1",
+                "fast" => "p3",
+                "medium" => "p4",
+                "slow" => "p5",
+                "veryslow" => "p7",
+                other => other,
+            },
+            _ => preset.speed.as_str(),
+        };
+        if !speed.is_empty() {
             args.push("-preset".to_string());
-            args.push(preset.speed.clone());
+            args.push(speed.to_owned());
         }
         if preset_uses_crf(preset) {
             args.push("-crf".to_string());
@@ -59,5 +71,29 @@ fn scale_filter(resolution: &str) -> Option<&'static str> {
         "720p" => Some("scale=1280:-2"),
         "portrait" => Some("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uses_encoder_specific_speed_options() {
+        let mut preset = Preset::new("p", "测试");
+        for (codec, speed) in [
+            ("h264_videotoolbox", None),
+            ("hevc_nvenc", Some("p4")),
+            ("libx264", Some("medium")),
+        ] {
+            preset.codec = codec.into();
+            let mut args = Vec::new();
+            append_encoding(&mut args, &preset);
+            let actual = args
+                .windows(2)
+                .find(|pair| pair[0] == "-preset")
+                .map(|pair| pair[1].as_str());
+            assert_eq!(actual, speed);
+        }
     }
 }

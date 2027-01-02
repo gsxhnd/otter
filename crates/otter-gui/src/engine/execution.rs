@@ -95,6 +95,7 @@ impl Engine {
 
     /// 收集后台线程回报的队列事件与探测结果。
     pub fn drain(&mut self) {
+        self.drain_encoders();
         self.drain_probes();
 
         while let Ok(event) = self.events_rx.try_recv() {
@@ -301,6 +302,22 @@ impl Engine {
         }
         let index = self.task_index(task_id)?;
         let (resume_from, jobs) = mode.jobs(&self.tasks[index])?;
+        if self.detecting_encoders() {
+            return Err("正在检测 FFmpeg 编码器，请稍后重试".into());
+        }
+        if let Some(encoders) = &self.encoders {
+            for job in &jobs {
+                if let Some(issue) = encoders.command_issue(&job.argv) {
+                    use otter_ffmpeg::media::EncoderIssue;
+                    return Err(match issue {
+                        EncoderIssue::DetectionFailed => "无法检测 FFmpeg，请检查安装并刷新",
+                        EncoderIssue::Missing => "当前 FFmpeg 缺少任务使用的视频编码器，请修改预设",
+                        EncoderIssue::Hardware => "硬件编码初始化失败，请检查设备、驱动或修改预设",
+                    }
+                    .into());
+                }
+            }
+        }
         let mut task = self.tasks[index].clone();
         if mode == RunMode::Restart {
             task.elapsed = "—".into();

@@ -196,6 +196,22 @@ fn select_all_respects_search_focus_and_dialogs() {
 }
 
 #[test]
+fn task_dialog_blocks_unavailable_encoder_until_detection_recovers() {
+    let mut app = Workspace::new("encoder-missing");
+    app.shell.engine.encoders = Some(otter_ffmpeg::media::VideoEncoders::default());
+    app.click(CHECK, row(2));
+    app.ctx.input.push_shortcut(Shortcut::command('n'));
+    app.frame();
+    app.click(964.0, 638.0);
+    assert!(app.shell.engine.tasks.is_empty());
+    assert_eq!(app.shell.page, Page::Workspace);
+    app.shell.engine.encoders = None;
+    app.frame();
+    app.click(964.0, 638.0);
+    assert_eq!(app.shell.engine.tasks.len(), 1);
+}
+
+#[test]
 fn task_dialog_removes_only_draft_files_and_enqueues_the_remainder() {
     let mut app = Workspace::new("remove-input");
     app.click(CHECK, row(2));

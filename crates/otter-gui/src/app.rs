@@ -51,7 +51,8 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(engine: Engine) -> Self {
+    pub fn new(mut engine: Engine) -> Self {
+        engine.detect_encoders();
         Self::with_settings(engine, Settings::load())
     }
 
@@ -105,6 +106,7 @@ impl Shell {
     /// 从本地存储重新加载任务、预设与工作区。
     pub fn refresh(&mut self) {
         self.engine.reload();
+        self.engine.detect_encoders();
         self.queue.reconcile(self.engine.tasks.len());
         self.workspace.reset_tree(&self.engine);
         if self.selected_preset >= self.engine.presets.len() {

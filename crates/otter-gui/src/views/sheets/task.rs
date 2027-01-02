@@ -24,34 +24,57 @@ pub fn new_task_form(
     ui: &mut Ui<'_>,
     lang: Lang,
     draft: &mut TaskDraft,
-    workspace_dir: &Path,
-    presets: &[otter_ffmpeg::Preset],
+    engine: &crate::engine::Engine,
     mode: SubmitMode,
 ) -> FormAction {
-    if let Some(paths) = ui.file_dialog_result(SOURCE_FOLDER_DIALOG)
-        && let Some(path) = paths.first()
+    if let Some(path) = crate::views::chosen_path(ui, SOURCE_FOLDER_DIALOG, lang)
         && draft.checked_files.is_empty()
     {
-        let old = std::mem::replace(&mut draft.source, path.to_string_lossy().into_owned());
+        let old = std::mem::replace(&mut draft.source, path.display().to_string());
         sync_output_with_source(draft, &old);
     }
     for (dialog, field) in [
         (OUTPUT_FOLDER_DIALOG, &mut draft.output),
         (FONTS_FOLDER_DIALOG, &mut draft.fonts_dir),
     ] {
-        if let Some(paths) = ui.file_dialog_result(dialog)
-            && let Some(path) = paths.first()
-        {
-            *field = path.to_string_lossy().into_owned();
+        if let Some(path) = crate::views::chosen_path(ui, dialog, lang) {
+            *field = path.display().to_string();
         }
     }
     for (index, group) in draft.groups.iter_mut().enumerate() {
-        if let Some(paths) = ui.file_dialog_result(subtitle_file_dialog(index))
-            && let Some(path) = paths.first()
-        {
-            group.file = path.to_string_lossy().into_owned();
+        if let Some(path) = crate::views::chosen_path(ui, subtitle_file_dialog(index), lang) {
+            group.file = path.display().to_string();
         }
     }
+    let workspace_dir = &engine.workspace_dir;
+    let issues: Vec<_> = engine
+        .presets
+        .iter()
+        .map(|preset| {
+            use otter_ffmpeg::media::EncoderIssue;
+            engine
+                .encoders
+                .as_ref()?
+                .preset_issue(preset)
+                .map(|issue| match issue {
+                    EncoderIssue::DetectionFailed => tr(
+                        lang,
+                        "无法检测 FFmpeg，请检查安装并刷新",
+                        "Check FFmpeg installation and refresh",
+                    ),
+                    EncoderIssue::Missing => tr(
+                        lang,
+                        "当前 FFmpeg 缺少编码器",
+                        "Encoder missing from FFmpeg",
+                    ),
+                    EncoderIssue::Hardware => tr(
+                        lang,
+                        "硬件编码初始化失败",
+                        "Hardware encoder failed to initialize",
+                    ),
+                })
+        })
+        .collect();
     let t = ui.theme();
     ui.row().fill().min_h(0).children(|ui| {
         ui.column()
@@ -64,7 +87,7 @@ pub fn new_task_form(
             });
         ui.column().w(1).h_fill().bg(t.border).children(|_| {});
         scroll_options(ui, |ui| {
-            task_options(ui, lang, draft, workspace_dir, presets);
+            task_options(ui, lang, draft, workspace_dir, &engine.presets, &issues);
         });
     });
     let hint = if let Some(files) = draft.input_files() {
@@ -80,7 +103,16 @@ pub fn new_task_form(
     } else {
         tr(lang, "请选择有效的源路径", "Choose a valid source path").into()
     };
-    form_footer(ui, lang, &hint, mode, IconName::Plus)
+    let blocked = if engine.detecting_encoders() {
+        Some(tr(
+            lang,
+            "正在检测 FFmpeg 编码器…",
+            "Checking FFmpeg encoders…",
+        ))
+    } else {
+        issues.get(draft.preset).copied().flatten()
+    };
+    form_footer(ui, lang, &hint, mode, IconName::Plus, blocked)
 }
 
 fn input_panel(ui: &mut Ui<'_>, lang: Lang, draft: &mut TaskDraft, workspace: &Path) {
@@ -218,6 +250,7 @@ fn task_options(
     draft: &mut TaskDraft,
     workspace_dir: &Path,
     presets: &[otter_ffmpeg::Preset],
+    issues: &[Option<&str>],
 ) {
     let t = ui.theme();
     ui.column().w_fill().gap(14).children(|ui| {
@@ -235,12 +268,24 @@ fn task_options(
                             .text_sm()
                             .muted();
                     } else {
+                        let mut disabled = Vec::new();
                         let options: Vec<_> = presets
                             .iter()
-                            .map(|preset| preset.name.as_str())
                             .enumerate()
+                            .map(|(index, preset)| {
+                                let label = if let Some(reason) = issues[index] {
+                                    disabled.push(index);
+                                    format!("{} · {reason}", preset.name)
+                                } else {
+                                    preset.name.clone()
+                                };
+                                (index, label)
+                            })
                             .collect();
-                        ui.select(&mut draft.preset, &options).small().w_fill();
+                        ui.select(&mut draft.preset, &options)
+                            .disabled_options(&disabled)
+                            .small()
+                            .w_fill();
                     }
                 });
         });

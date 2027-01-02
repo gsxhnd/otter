@@ -155,14 +155,7 @@ impl Shell {
         let action = dialog.show(ui, key, lang, title, &self.form_error, |ui| {
             let workspace = &self.engine.workspace_dir;
             match dialog {
-                TaskDialog::Video => new_task_form(
-                    ui,
-                    lang,
-                    &mut self.draft,
-                    workspace,
-                    &self.engine.presets,
-                    mode,
-                ),
+                TaskDialog::Video => new_task_form(ui, lang, &mut self.draft, &self.engine, mode),
                 TaskDialog::Extract => extract_form(ui, lang, &mut self.extract, workspace, mode),
             }
         });
