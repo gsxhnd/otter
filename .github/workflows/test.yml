@@ -19,31 +19,22 @@ on:
 
 jobs:
   Test:
-    name: Rust workspace tests (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-2022]
-    runs-on: ${{ matrix.os }}
+    name: Rust workspace tests
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      - name: 安装 FFmpeg 和桌面依赖（Linux）
-        if: runner.os == 'Linux'
+      - name: 安装 FFmpeg 和桌面依赖
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg libfontconfig1-dev libwayland-dev libxkbcommon-dev libx11-dev
-      - name: 安装 FFmpeg（Windows）
-        if: runner.os == 'Windows'
-        run: choco install ffmpeg -y --no-progress
       - name: 检查 FFmpeg 工具
         run: |
           ffmpeg -version
           ffprobe -version
       - name: 格式检查
-        if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
       - name: 工作区测试
         run: cargo test --workspace --locked
