@@ -106,13 +106,10 @@ pub(super) fn task_output(source: &Path, output: &str) -> PathBuf {
     std::path::absolute(&path).unwrap_or(path)
 }
 
-pub(crate) fn extract_output(source: &Path) -> PathBuf {
-    let stem = source
-        .file_stem()
-        .map_or_else(|| "extracted".into(), |part| part.to_string_lossy());
+/// 提取任务的输出目录：源文件所在目录下的 `result/`，每条轨道写一个文件。
+pub(crate) fn extract_dir(source: &Path) -> PathBuf {
     source
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join("result")
-        .join(format!("{stem}.mkv"))
 }

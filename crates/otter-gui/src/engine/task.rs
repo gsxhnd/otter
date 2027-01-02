@@ -6,11 +6,12 @@ use otter_core::model::{LogLevel, Status, Task};
 use otter_core::plan::subtitle::SubtitlePattern;
 use otter_core::plan::{TaskPlan, VideoBatch};
 use otter_core::store::StoreError;
-use otter_ffmpeg::command::{BatchTarget, PlannedJob, build_extract_command};
-use otter_ffmpeg::model::{ExtractOption, Preset, SubtitleGroup, VideoBatchOption};
+use otter_ffmpeg::command::{BatchTarget, build_track_job};
+use otter_ffmpeg::media::StreamKind;
+use otter_ffmpeg::model::{Preset, SubtitleGroup, VideoBatchOption};
 
 use super::Engine;
-use super::source::{expand_home, extract_output, task_inputs, task_output};
+use super::source::{expand_home, extract_dir, task_inputs, task_output};
 use crate::model::{ExtractDraft, FormSnapshot, TaskDraft, language_code, language_title};
 
 impl Engine {
@@ -262,26 +263,53 @@ impl ExtractDraft {
         if !self.video && !self.audio && !self.subtitle {
             return Err("至少选择一种要提取的流".into());
         }
-        let mut option = ExtractOption::new(&source, extract_output(&source));
-        option.video = self.video;
-        option.audio = self.audio;
-        option.subtitle = self.subtitle;
-        option.overwrite = self.overwrite;
-        let job = PlannedJob {
-            argv: build_extract_command(&option),
-            output: option.output,
-            label: String::new(),
-            notes: Vec::new(),
-        };
+        let info = otter_ffmpeg::media::probe(&source)
+            .map_err(|error| format!("无法探测源文件 {}: {error}", source.display()))?;
+        let output_dir = extract_dir(&source);
+        // 勾选类型的每条轨道各写一个文件，后缀按编码自动选择。
+        let kinds = [
+            (self.video, StreamKind::Video),
+            (self.audio, StreamKind::Audio),
+            (self.subtitle, StreamKind::Subtitle),
+        ];
+        let mut jobs = Vec::new();
+        let mut notes = Vec::new();
+        for (enabled, kind) in kinds {
+            if !enabled {
+                continue;
+            }
+            let mut found = false;
+            for stream in info.streams_of(kind) {
+                jobs.push(build_track_job(
+                    &source,
+                    stream,
+                    &output_dir,
+                    "",
+                    self.overwrite,
+                )?);
+                found = true;
+            }
+            if !found {
+                notes.push(format!("源文件没有{}流，已跳过", kind.label()));
+            }
+        }
+        if jobs.is_empty() {
+            let wanted: Vec<&str> = kinds
+                .iter()
+                .filter(|(enabled, _)| *enabled)
+                .map(|(_, kind)| kind.label())
+                .collect();
+            return Err(format!("源文件里没有可提取的{}流", wanted.join("、")));
+        }
         let name = source
             .file_name()
             .map_or_else(|| "extracted".into(), |n| n.to_string_lossy());
         let mut task = Task::new(id, format!("提取 · {name}"), "提取任务");
-        task.summary = "提取视频/音频/字幕 · 不重新编码".into();
+        task.summary = format!("提取 {} 条轨道 · 不重新编码", jobs.len());
         task.source = source.to_string_lossy().into_owned();
-        task.output = job.output.to_string_lossy().into_owned();
+        task.output = output_dir.to_string_lossy().into_owned();
         task.task_form = Some(FormSnapshot::Extract(self.clone()).to_task_form()?);
-        let plan = TaskPlan::new(vec![job], Vec::new()).map_err(|error| error.to_string())?;
+        let plan = TaskPlan::new(jobs, notes).map_err(|error| error.to_string())?;
         let task = plan.into_task(task, "—");
         logging::task_log(&task.id, None, LogLevel::Info, "提取任务已就绪，等待执行");
         Ok(task)

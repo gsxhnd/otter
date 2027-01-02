@@ -83,7 +83,7 @@ mod tests {
             ..StreamInfo::default()
         };
         let jobs = ["season1/video.mkv", "season2/video.mkv"].map(|input| {
-            build_track_job(PathBuf::from(input).as_path(), &stream, &dir, "").unwrap()
+            build_track_job(PathBuf::from(input).as_path(), &stream, &dir, "", false).unwrap()
         });
         let plan = TaskPlan::new(jobs.into(), vec!["跳过缺失字幕".into()]).unwrap();
         let events = crate::logging::subscribe();

@@ -4,7 +4,7 @@ use super::path::dialog_start;
 use super::{FormAction, SubmitMode, form_footer, scroll_options};
 use crate::components::{divider, ghost_icon, section_label};
 use crate::engine::expand_home;
-use crate::engine::extract_output;
+use crate::engine::extract_dir;
 use crate::i18n::{Lang, tr};
 use crate::model::ExtractDraft;
 use crate::tf;
@@ -50,15 +50,14 @@ pub fn extract_form(
                 });
             let source = expand_home(&draft.source);
             if source.file_name().is_some() {
-                let output = extract_output(&source);
-                let label = output
-                    .file_name()
-                    .unwrap_or(output.as_os_str())
-                    .to_string_lossy();
+                let output = extract_dir(&source);
+                let stem = source
+                    .file_stem()
+                    .map_or_else(|| "extracted".into(), |stem| stem.to_string_lossy());
                 ui.text(tf!(
                     lang,
-                    "输出：result / {label}",
-                    "Output: result / {label}"
+                    "输出：result / {stem}.s2.srt 等，每条轨道一个文件",
+                    "Output: result / {stem}.s2.srt etc., one file per track"
                 ))
                 .text_sm()
                 .muted()
@@ -67,7 +66,7 @@ pub fn extract_form(
                 .tooltip(output.to_string_lossy());
             }
             divider(ui);
-            section_label(ui, tr(lang, "保留的媒体流", "Streams to retain"));
+            section_label(ui, tr(lang, "要提取的流", "Streams to extract"));
             for (icon, checked, label) in [
                 (IconName::Video, &mut draft.video, tr(lang, "视频", "Video")),
                 (IconName::Music, &mut draft.audio, tr(lang, "音频", "Audio")),
@@ -96,7 +95,11 @@ pub fn extract_form(
     form_footer(
         ui,
         lang,
-        tr(lang, "1 个 MKV · 不重新编码", "1 MKV · No re-encoding"),
+        tr(
+            lang,
+            "每条轨道一个文件 · 不重新编码",
+            "One file per track · No re-encoding",
+        ),
         mode,
         IconName::Scissors,
     )

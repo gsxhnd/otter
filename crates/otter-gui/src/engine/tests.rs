@@ -25,7 +25,7 @@ fn same_name(suffix: &str, default: bool) -> SubtitleDraft {
 }
 
 #[test]
-fn rejects_gui_batch_and_extraction_that_would_overwrite_the_source() {
+fn rejects_gui_batch_that_would_overwrite_the_source() {
     let (mut engine, dir) = test_engine("planning-conflict");
     let input = dir.join("source.mkv");
     fs::write(&input, b"video").unwrap();
@@ -33,16 +33,174 @@ fn rejects_gui_batch_and_extraction_that_would_overwrite_the_source() {
     let mut batch = TaskDraft::new(path, path);
     batch.overwrite = true;
     let batch_error = engine.save_task(&batch, None).unwrap_err();
-
-    fs::create_dir(dir.join("result")).unwrap();
-    fs::hard_link(&input, extract_output(&input)).unwrap();
-    let mut extract = ExtractDraft::new(path);
-    extract.overwrite = true;
-    let extract_error = engine.save_extract_task(&extract, None).unwrap_err();
     assert!(batch_error.contains("输出与输入是同一个文件"));
-    assert!(extract_error.contains("输出与输入是同一个文件"));
     assert!(engine.store.list_tasks().unwrap().is_empty());
     assert_eq!(fs::read(input).unwrap(), b"video");
+}
+
+/// 用 ffmpeg 生成一个带视频、音频流的小文件；`subtitles` 决定是否再加两条字幕流。
+fn fixture_with_tracks(path: &std::path::Path, subtitles: bool) -> PathBuf {
+    let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+    let srt = path.with_file_name(format!("{stem}-fixture.srt"));
+    fs::write(&srt, "1\n00:00:00,000 --> 00:00:00,500\n测试字幕\n\n").unwrap();
+    let mut args: Vec<String> = [
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=64x64:rate=10:duration=0.5",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=0.5",
+    ]
+    .iter()
+    .map(|arg| (*arg).to_owned())
+    .collect();
+    if subtitles {
+        for _ in 0..2 {
+            args.push("-i".into());
+            args.push(srt.to_string_lossy().into_owned());
+        }
+    }
+    args.extend(["-map".into(), "0:v".into(), "-map".into(), "1:a".into()]);
+    if subtitles {
+        args.extend(["-map".into(), "2".into(), "-map".into(), "3".into()]);
+    }
+    args.extend([
+        "-c:v".into(),
+        "ffv1".into(),
+        "-c:a".into(),
+        "aac".into(),
+        "-c:s".into(),
+        "copy".into(),
+    ]);
+    args.push(path.to_string_lossy().into_owned());
+    let status = std::process::Command::new("ffmpeg")
+        .args(&args)
+        .status()
+        .expect("ffmpeg 应当可用");
+    assert!(status.success(), "生成 {} 失败", path.display());
+    let _ = fs::remove_file(&srt);
+    path.to_path_buf()
+}
+
+fn output_names(task: &Task) -> Vec<String> {
+    task.outputs
+        .iter()
+        .map(|output| {
+            std::path::Path::new(output)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn extract_task_writes_one_file_per_selected_track() {
+    let (mut engine, dir) = test_engine("extract-tracks");
+    let source = fixture_with_tracks(&dir.join("clip.mkv"), true);
+    let mut draft = ExtractDraft::new(source.to_str().unwrap());
+    draft.video = false;
+    draft.audio = false;
+    let id = engine.save_extract_task(&draft, None).unwrap();
+    let task = engine.task(&id).unwrap();
+    assert_eq!(output_names(task), ["clip.s2.srt", "clip.s3.srt"]);
+    assert_eq!(task.output, dir.join("result").to_string_lossy().as_ref());
+    assert!(task.summary.contains("2 条轨道"), "{}", task.summary);
+    for (argv, index) in task.commands.iter().zip(["0:2", "0:3"]) {
+        assert!(
+            argv.windows(2)
+                .any(|pair| pair[0] == "-map" && pair[1] == index)
+        );
+        assert!(
+            argv.windows(2)
+                .any(|pair| pair[0] == "-c" && pair[1] == "copy")
+        );
+        assert!(argv.contains(&"-n".to_string()));
+    }
+
+    // 真正跑一遍：两条字幕各自落成 .srt 文件。
+    engine.start(&id).unwrap();
+    pump(&mut engine, &id);
+    let task = engine.task(&id).unwrap();
+    assert_eq!(task.status, Status::Done, "{:?}", task.logs);
+    for output in &task.outputs {
+        let text = fs::read_to_string(output).unwrap();
+        assert!(text.contains("测试字幕"), "{output}: {text}");
+    }
+}
+
+#[test]
+fn extract_task_uses_native_formats_and_keeps_the_source_container_for_video() {
+    let (mut engine, dir) = test_engine("extract-formats");
+    let source = fixture_with_tracks(&dir.join("clip.mkv"), true);
+    let path = source.to_str().unwrap();
+
+    let mut audio = ExtractDraft::new(path);
+    audio.video = false;
+    audio.subtitle = false;
+    let id = engine.save_extract_task(&audio, None).unwrap();
+    assert_eq!(output_names(engine.task(&id).unwrap()), ["clip.a1.m4a"]);
+
+    let mut video = ExtractDraft::new(path);
+    video.audio = false;
+    video.subtitle = false;
+    let id = engine.save_extract_task(&video, None).unwrap();
+    assert_eq!(output_names(engine.task(&id).unwrap()), ["clip.v0.mkv"]);
+
+    let id = engine
+        .save_extract_task(&ExtractDraft::new(path), None)
+        .unwrap();
+    assert_eq!(
+        output_names(engine.task(&id).unwrap()),
+        ["clip.v0.mkv", "clip.a1.m4a", "clip.s2.srt", "clip.s3.srt"]
+    );
+}
+
+#[test]
+fn extract_task_notes_skipped_kinds() {
+    let (mut engine, dir) = test_engine("extract-notes");
+    let source = fixture_with_tracks(&dir.join("clip.mkv"), false);
+    let id = engine
+        .save_extract_task(&ExtractDraft::new(source.to_str().unwrap()), None)
+        .unwrap();
+    let task = engine.task(&id).unwrap();
+    assert_eq!(output_names(task), ["clip.v0.mkv", "clip.a1.m4a"]);
+    assert!(
+        task.logs.iter().any(|log| log.text.contains("没有字幕流")),
+        "{:?}",
+        task.logs
+    );
+}
+
+#[test]
+fn extract_task_rejects_sources_without_the_selected_streams() {
+    let (mut engine, dir) = test_engine("extract-empty");
+    let source = fixture_with_tracks(&dir.join("clip.mkv"), false);
+    let mut draft = ExtractDraft::new(source.to_str().unwrap());
+    draft.video = false;
+    draft.audio = false;
+    let error = engine.save_extract_task(&draft, None).unwrap_err();
+    assert!(error.contains("没有可提取的字幕流"), "{error}");
+    assert!(engine.store.list_tasks().unwrap().is_empty());
+}
+
+#[test]
+fn extract_task_reports_a_source_that_cannot_be_probed() {
+    let (mut engine, dir) = test_engine("extract-probe");
+    let source = dir.join("broken.mkv");
+    fs::write(&source, b"not media").unwrap();
+    let error = engine
+        .save_extract_task(&ExtractDraft::new(source.to_str().unwrap()), None)
+        .unwrap_err();
+    assert!(error.contains("无法探测源文件"), "{error}");
+    assert!(engine.store.list_tasks().unwrap().is_empty());
 }
 
 #[test]
@@ -402,8 +560,7 @@ fn update_failed_task_keeps_the_id_and_resets_progress() {
 #[test]
 fn update_extract_task_keeps_the_id() {
     let (mut engine, dir) = test_engine("update-extract");
-    let source = dir.join("clip.mkv");
-    fs::write(&source, b"video").unwrap();
+    let source = fixture_with_tracks(&dir.join("clip.mkv"), true);
     let mut draft = ExtractDraft::new(source.to_str().unwrap());
     let id = engine.save_extract_task(&draft, None).unwrap();
     draft.audio = false;
@@ -415,13 +572,13 @@ fn update_extract_task_keeps_the_id() {
     let task = engine.task(&id).unwrap();
     assert_eq!(task.status, Status::Queued);
     assert_eq!(task.commands.len(), 1);
-    assert!(task.command.iter().any(|arg| arg == "0:v?"));
     assert!(
-        !task
-            .command
-            .iter()
-            .any(|arg| arg == "0:a?" || arg == "0:s?")
+        task.command
+            .windows(2)
+            .any(|pair| pair[0] == "-map" && pair[1] == "0:0")
     );
+    assert!(task.command.contains(&"-y".to_string()));
+    assert_eq!(output_names(task), ["clip.v0.mkv"]);
     let stored = engine.store.list_tasks().unwrap();
     assert_eq!(stored, engine.tasks);
     assert_eq!(
