@@ -66,9 +66,35 @@ impl Shell {
                         ) {
                             action = Some(PresetAction::Reset);
                         }
-                    } else if ghost_icon(ui, IconName::Trash, tr(lang, "删除预设", "Delete preset"))
-                    {
-                        action = Some(PresetAction::Delete);
+                    } else {
+                        // 删除不可撤销，就地用 popconfirm 二次确认，不再弹整窗对话框。
+                        let tip = tr(lang, "删除预设", "Delete preset");
+                        let name = &preset.name;
+                        let trigger = ui
+                            .button(tip)
+                            .small()
+                            .icon(IconName::Trash)
+                            .ghost()
+                            .icon_only()
+                            .tooltip(tip)
+                            .response();
+                        if ui
+                            .popconfirm(
+                                &trigger,
+                                tf!(lang, "删除预设「{name}」？", "Delete preset “{name}”?"),
+                            )
+                            .description(tr(
+                                lang,
+                                "仅删除这条预设配置；使用该预设的历史任务记录不受影响。",
+                                "Only this preset is removed; historical task records are unaffected.",
+                            ))
+                            .cancel(tr(lang, "取消", "Cancel"))
+                            .confirm(tr(lang, "删除", "Delete"))
+                            .danger()
+                            .confirmed()
+                        {
+                            action = Some(PresetAction::Delete);
+                        }
                     }
                     if ui
                         .button(tr(lang, "保存预设", "Save Preset"))
@@ -102,8 +128,9 @@ impl Shell {
                     .success();
             }
             Some(PresetAction::Delete) => {
-                self.delete_preset_target = selected;
-                ui.open_dialog(crate::app::DELETE_PRESET);
+                if let Some(index) = selected {
+                    self.delete_preset(ui, index);
+                }
             }
             Some(PresetAction::Save) => {
                 if let Some(preset) = current {
@@ -319,9 +346,7 @@ fn preset_editor(ui: &mut Ui<'_>, lang: Lang, preset: &mut Preset) {
                         tr(lang, "生效的 FFmpeg 参数", "Effective FFmpeg arguments"),
                     );
                     ui.spacer();
-                    if ghost_icon(ui, IconName::Copy, tr(lang, "复制参数", "Copy arguments")) {
-                        ui.copy_text(&summary);
-                    }
+                    ui.copy_button(&summary).small();
                 });
                 if let Some(error) = error {
                     ui.text(error).text_sm().muted().w_fill().line_clamp(2);

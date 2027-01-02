@@ -258,10 +258,7 @@ pub(super) fn command_panel(ui: &mut Ui<'_>, lang: Lang, title: &str, argv: &[St
                     .w_fill()
                     .truncate()
                     .tooltip(title);
-                if ghost_icon(ui, IconName::Copy, tr(lang, "复制命令", "Copy command")) {
-                    ui.copy_text(&command);
-                    ui.toast(tr(lang, "已复制命令", "Command copied")).success();
-                }
+                ui.copy_button(&command).small();
             });
             let t = ui.theme();
             ui.column()

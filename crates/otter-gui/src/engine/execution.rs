@@ -95,6 +95,8 @@ impl Engine {
 
     /// 收集后台线程回报的队列事件与探测结果。
     pub fn drain(&mut self) {
+        // 先复位唤醒合并标记：之后到达的后台结果会重新唤醒界面。
+        super::notify::clear();
         self.drain_encoders();
         self.drain_probes();
 
@@ -340,7 +342,7 @@ impl Engine {
             .map_err(|error| format!("保存执行状态失败：{error}"))?;
 
         let runtime = super::runtime_handle();
-        let handle = queue::spawn_jobs(&runtime, task_id.to_string(), jobs, self.events_tx.clone());
+        let handle = queue::spawn_jobs(&runtime, task_id.to_string(), jobs, self.worker_tx.clone());
         self.runs.insert(
             task_id.to_owned(),
             ActiveRun {

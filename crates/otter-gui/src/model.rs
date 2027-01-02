@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cpui::{Color, IconName, Theme};
+use cpui::{Color, IconName, Theme, Tone};
 use otter_core::model::LogLevel as CoreLogLevel;
 use otter_ffmpeg::Preset;
 use otter_ffmpeg::media::StreamKind as CoreStreamKind;
@@ -30,6 +30,8 @@ pub trait StatusExt {
     fn label_for(self, lang: Lang) -> &'static str;
     fn icon(self) -> IconName;
     fn color(self, t: &Theme) -> Color;
+    /// 组件自带的语气色（时间线、进度环等直接吃 `Tone` 的组件用）。
+    fn tone(self) -> Tone;
 }
 
 impl StatusExt for Status {
@@ -64,6 +66,17 @@ impl StatusExt for Status {
             Status::Done => t.success,
             Status::Failed => t.danger,
             Status::Skipped | Status::Cancelled => t.muted_foreground,
+        }
+    }
+
+    fn tone(self) -> Tone {
+        match self {
+            Status::Running => Tone::Accent,
+            Status::Queued => Tone::Neutral,
+            Status::Paused => Tone::Warning,
+            Status::Done => Tone::Success,
+            Status::Failed => Tone::Danger,
+            Status::Skipped | Status::Cancelled => Tone::Neutral,
         }
     }
 }

@@ -90,6 +90,8 @@ pub fn new_task_form(
             task_options(ui, lang, draft, workspace_dir, &engine.presets, &issues);
         });
     });
+    let scanning = draft.source_preview.is_pending();
+    let detecting = engine.detecting_encoders();
     let hint = if let Some(files) = draft.input_files() {
         let count = files.len();
         tf!(
@@ -97,13 +99,13 @@ pub fn new_task_form(
             "{count} 个输入 → {count} 个输出",
             "{count} inputs → {count} outputs"
         )
-    } else if draft.source_preview.is_pending() {
-        ui.request_repaint_after(std::time::Duration::from_millis(100));
+    } else if scanning {
+        // 扫描在后台进行，完成时会唤醒界面，不需要定时轮询。
         tr(lang, "正在扫描文件…", "Scanning files…").into()
     } else {
         tr(lang, "请选择有效的源路径", "Choose a valid source path").into()
     };
-    let blocked = if engine.detecting_encoders() {
+    let blocked = if detecting {
         Some(tr(
             lang,
             "正在检测 FFmpeg 编码器…",
@@ -112,7 +114,15 @@ pub fn new_task_form(
     } else {
         issues.get(draft.preset).copied().flatten()
     };
-    form_footer(ui, lang, &hint, mode, IconName::Plus, blocked)
+    form_footer(
+        ui,
+        lang,
+        &hint,
+        mode,
+        IconName::Plus,
+        blocked,
+        scanning || detecting,
+    )
 }
 
 fn input_panel(ui: &mut Ui<'_>, lang: Lang, draft: &mut TaskDraft, workspace: &Path) {

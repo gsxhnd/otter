@@ -9,9 +9,7 @@ use crate::tf;
 use crate::views::settings::shortcut_list;
 use crate::views::sheets::{FormAction, SubmitMode, TaskDialog, extract_form, new_task_form};
 
-use super::{
-    DELETE_FILE, DELETE_PRESET, DELETE_TASK, EXTRACT_TASK, NEW_TASK, RENAME_TASK, SHORTCUTS, Shell,
-};
+use super::{DELETE_FILE, DELETE_TASK, EXTRACT_TASK, NEW_TASK, RENAME_TASK, SHORTCUTS, Shell};
 
 fn confirm_delete(
     ui: &mut Ui<'_>,
@@ -126,7 +124,6 @@ impl Shell {
         self.task_dialog(ui, TaskDialog::Extract);
         self.rename_dialog(ui);
         self.delete_task_dialog(ui);
-        self.delete_preset_dialog(ui);
         self.delete_file_dialog(ui);
         self.shortcuts_dialog(ui);
     }
@@ -299,49 +296,6 @@ impl Shell {
             }
         } else if ui.dialog_dismissed(DELETE_TASK) {
             self.delete_target = None;
-        }
-    }
-
-    fn delete_preset_dialog(&mut self, ui: &mut Ui<'_>) {
-        let Some(index) = self.delete_preset_target else {
-            return;
-        };
-        let lang = self.settings.lang;
-        let name = self
-            .engine
-            .presets
-            .get(index)
-            .map(|preset| preset.name.as_str())
-            .unwrap_or(tr(lang, "预设", "Preset"));
-        let confirmed = confirm_delete(
-            ui,
-            lang,
-            DELETE_PRESET,
-            tf!(lang, "删除预设「{name}」？", "Delete preset “{name}”?"),
-            tr(
-                lang,
-                "仅删除这条预设配置；使用该预设的历史任务记录不受影响。",
-                "Only this preset is removed; historical task records are unaffected.",
-            ),
-        );
-        if confirmed {
-            self.delete_preset_target = None;
-            if index < self.engine.presets.len() {
-                self.engine.presets.remove(index);
-                if self.selected_preset > index {
-                    self.selected_preset -= 1;
-                }
-                if self.selected_preset >= self.engine.presets.len() {
-                    self.selected_preset = self.engine.presets.len().saturating_sub(1);
-                }
-                if let Err(error) = self.engine.save_presets() {
-                    ui.toast(error).danger();
-                } else {
-                    ui.toast(tr(lang, "预设已删除", "Preset deleted")).success();
-                }
-            }
-        } else if ui.dialog_dismissed(DELETE_PRESET) {
-            self.delete_preset_target = None;
         }
     }
 

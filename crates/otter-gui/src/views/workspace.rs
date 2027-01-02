@@ -128,11 +128,6 @@ impl Shell {
             PathBarAction::OpenFolder => {
                 super::open_in_file_manager(&self.engine.workspace_dir, ui)
             }
-            PathBarAction::CopyPath => {
-                ui.copy_text(self.engine.workspace_dir.to_string_lossy().into_owned());
-                ui.toast(tr(lang, "已复制工作区路径", "Workspace path copied"))
-                    .success();
-            }
         }
     }
 
@@ -204,10 +199,10 @@ impl Shell {
             None => {}
         }
 
-        self.probe_visible_files(ui, events.visible);
+        self.probe_visible_files(events.visible);
     }
 
-    fn probe_visible_files(&mut self, ui: &mut Ui<'_>, visible: Vec<usize>) {
+    fn probe_visible_files(&mut self, visible: Vec<usize>) {
         // 探测并发数有限，优先处理预览中的文件。
         if let Some(file) = self.workspace.focused_file() {
             self.engine.request_probe(&file.path);
@@ -218,8 +213,6 @@ impl Shell {
         for index in visible {
             self.engine.request_probe(&self.workspace.files[index].path);
         }
-        if self.engine.background_pending() {
-            ui.request_repaint_after(std::time::Duration::from_millis(100));
-        }
+        // 探测与帧预览在后台进行，结果到达时会唤醒界面，不需要定时轮询。
     }
 }

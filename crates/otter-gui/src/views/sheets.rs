@@ -152,6 +152,7 @@ fn form_footer(
     mode: SubmitMode,
     icon: IconName,
     blocked: Option<&str>,
+    busy: bool,
 ) -> FormAction {
     let hint = if let Some(reason) = blocked {
         reason
@@ -179,12 +180,23 @@ fn form_footer(
         .items_center()
         .justify_between()
         .children(|ui| {
-            ui.text(hint)
-                .text_sm()
-                .muted()
+            ui.row()
                 .w_fill()
-                .truncate()
-                .tooltip(hint);
+                .min_w(0)
+                .gap(7)
+                .items_center()
+                .children(|ui| {
+                    // 后台还在扫描源目录或检测编码器时，用不确定进度环表示「长度未知」。
+                    if busy {
+                        ui.progress_ring(None::<f64>).size(14.0);
+                    }
+                    ui.text(hint)
+                        .text_sm()
+                        .muted()
+                        .w_fill()
+                        .truncate()
+                        .tooltip(hint);
+                });
             ui.row().gap(8).items_center().children(|ui| {
                 if ui.button(tr(lang, "取消", "Cancel")).outline().clicked() {
                     action = FormAction::Cancel;

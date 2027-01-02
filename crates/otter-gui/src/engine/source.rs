@@ -84,6 +84,7 @@ impl SourcePreview {
                 .and_then(|output| task_inputs(&source, &output, &[]).map(Cow::into_owned))
                 .ok();
             let _ = sender.send(files);
+            super::notify::wake();
         });
     }
 

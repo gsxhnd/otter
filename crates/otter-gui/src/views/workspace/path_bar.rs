@@ -25,8 +25,6 @@ pub(super) enum PathBarAction {
     ChooseFolder,
     /// 在文件管理器中打开当前目录。
     OpenFolder,
-    /// 复制当前目录的完整路径。
-    CopyPath,
 }
 
 /// 一个可点击的目录段：`label` 是显示文字，`path` 是点击后要切换到的完整目录。
@@ -181,12 +179,7 @@ pub(super) fn path_bar(
                 }
             }
         });
-    if state.editing
-        && !matches!(
-            action,
-            PathBarAction::None | PathBarAction::CopyPath | PathBarAction::OpenFolder
-        )
-    {
+    if state.editing && !matches!(action, PathBarAction::None | PathBarAction::OpenFolder) {
         state = PathBarState::default();
         ui.request_repaint();
     }
@@ -325,13 +318,8 @@ fn edit_path(
             {
                 action = PathBarAction::Apply;
             }
-            if ghost_icon(
-                ui,
-                IconName::Copy,
-                tr(lang, "复制完整路径", "Copy full path"),
-            ) {
-                action = PathBarAction::CopyPath;
-            }
+            // 复制按钮自带「已复制」打勾反馈，不再经动作回传。
+            ui.copy_button(dir.to_string_lossy()).small();
             if ghost_icon(
                 ui,
                 IconName::ExternalLink,

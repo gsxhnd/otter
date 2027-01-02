@@ -57,6 +57,7 @@ impl FramePreview {
                 }
             });
             let _ = tx.send(FrameResult { path, bitmap });
+            super::notify::wake();
         });
     }
 

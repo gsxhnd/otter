@@ -331,6 +331,8 @@ pub fn options(settings: &Settings) -> Options {
         .locale(settings.lang.locale())
         .appearance(settings.theme_mode.appearance())
         .themes(light, dark)
+        // 切到后台时不再为 spinner 与不确定进度条请求帧，省下无谓的整帧重绘。
+        .pause_loading_when_unfocused(true)
 }
 
 #[cfg(test)]

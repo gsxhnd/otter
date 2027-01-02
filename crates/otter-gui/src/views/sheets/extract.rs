@@ -101,5 +101,6 @@ pub fn extract_form(
         mode,
         IconName::Scissors,
         None,
+        false,
     )
 }

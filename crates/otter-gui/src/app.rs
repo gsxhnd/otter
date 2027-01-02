@@ -20,7 +20,6 @@ pub const NEW_TASK: &str = "new-task";
 pub const EXTRACT_TASK: &str = "extract-task";
 pub const RENAME_TASK: &str = "rename-task";
 pub const DELETE_TASK: &str = "delete-task";
-pub const DELETE_PRESET: &str = "delete-preset";
 pub const DELETE_FILE: &str = "delete-file";
 pub const SHORTCUTS: &str = "shortcuts";
 
@@ -38,7 +37,6 @@ pub struct Shell {
     pub workspace: WorkspaceState,
     pub selected_preset: usize,
     pub preset_query: String,
-    pub delete_preset_target: Option<usize>,
     pub draft: TaskDraft,
     pub extract: ExtractDraft,
     pub rename_text: String,
@@ -69,7 +67,6 @@ impl Shell {
             workspace,
             selected_preset: 0,
             preset_query: String::new(),
-            delete_preset_target: None,
             draft,
             extract: ExtractDraft::new(""),
             rename_text: String::new(),
@@ -117,6 +114,11 @@ impl Shell {
 
 impl App for Shell {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        // 后台线程用这个句柄唤醒界面，替代定时轮询重绘。
+        crate::engine::notify::set_waker(ui.waker());
+        // 后台线程回报的队列事件与探测结果在这里汇入界面状态；设置窗口也要收，
+        // 否则合并标记不复位，后续唤醒会被吞掉。
+        self.engine.drain();
         self.apply_settings_if_needed(ui);
         self.shortcuts(ui);
         if ui.window() == settings_window() {
@@ -124,11 +126,10 @@ impl App for Shell {
             return;
         }
 
-        // 后台线程回报的队列事件与探测结果在这里汇入界面状态。
-        self.engine.drain();
         crate::views::report_open_results(ui, self.settings.lang);
+        // 后台结果到达时会唤醒界面；这里只留 1 秒兜底，保证已用时与进度不会因漏唤醒而停住。
         if self.engine.is_active() || self.engine.background_pending() {
-            ui.request_repaint_after(std::time::Duration::from_millis(200));
+            ui.request_repaint_after(std::time::Duration::from_secs(1));
         }
         self.render_window(ui);
         self.overlays(ui);

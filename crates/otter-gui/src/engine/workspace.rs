@@ -91,6 +91,7 @@ impl Engine {
                 info,
                 generation,
             });
+            super::notify::wake();
         });
     }
 

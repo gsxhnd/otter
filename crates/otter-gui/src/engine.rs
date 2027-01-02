@@ -4,6 +4,7 @@
 //! 以及正在运行的 ffmpeg 队列。界面层只读这里的数据，并把用户操作转成对这里的调用。
 
 mod execution;
+pub(crate) mod notify;
 mod preview;
 mod source;
 mod task;
@@ -67,7 +68,8 @@ pub struct Engine {
     probe_generation: u64,
     frame_preview: preview::FramePreview,
     runs: HashMap<String, ActiveRun>,
-    events_tx: mpsc::Sender<QueueEvent>,
+    /// 交给后台队列的事件发送端；事件经转发线程回到 `events_rx` 并唤醒界面。
+    worker_tx: mpsc::Sender<QueueEvent>,
     events_rx: mpsc::Receiver<QueueEvent>,
     probe_tx: mpsc::Sender<ProbeResult>,
     probe_rx: mpsc::Receiver<ProbeResult>,
@@ -78,7 +80,21 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(store: Store) -> Self {
+        let (worker_tx, worker_rx) = mpsc::channel();
         let (events_tx, events_rx) = mpsc::channel();
+        // 队列事件由后台 tokio 任务发出；转发线程按顺序搬回界面通道并唤醒界面，
+        // 这样 otter-ffmpeg 不需要知道界面的存在，界面也不需要定时轮询。
+        std::thread::Builder::new()
+            .name("otter-events".into())
+            .spawn(move || {
+                while let Ok(event) = worker_rx.recv() {
+                    if events_tx.send(event).is_err() {
+                        break;
+                    }
+                    notify::wake();
+                }
+            })
+            .expect("无法创建队列事件转发线程");
         let (probe_tx, probe_rx) = mpsc::channel();
         let log_rx = logging::subscribe();
         let mut engine = Self {
@@ -96,7 +112,7 @@ impl Engine {
             probe_generation: 0,
             frame_preview: preview::FramePreview::default(),
             runs: HashMap::new(),
-            events_tx,
+            worker_tx,
             events_rx,
             probe_tx,
             probe_rx,
@@ -157,7 +173,9 @@ impl Engine {
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.encoder_rx = Some(rx);
         runtime_handle().spawn(async move {
-            let _ = tx.send(VideoEncoders::detect().await);
+            let encoders = VideoEncoders::detect().await;
+            let _ = tx.send(encoders);
+            notify::wake();
         });
     }
 

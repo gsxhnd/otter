@@ -1,4 +1,7 @@
+use cpui::Ui;
 use otter_ffmpeg::Preset;
+
+use crate::i18n::tr;
 
 use super::Shell;
 
@@ -41,5 +44,28 @@ impl Shell {
         };
         self.engine.presets[self.selected_preset] = original;
         let _ = self.engine.save_presets();
+    }
+
+    /// 预设页：删除一条自定义预设；调用方（popconfirm）已经确认。
+    pub fn delete_preset(&mut self, ui: &mut Ui<'_>, index: usize) {
+        if index >= self.engine.presets.len() {
+            return;
+        }
+        let lang = self.settings.lang;
+        self.engine.presets.remove(index);
+        if self.selected_preset > index {
+            self.selected_preset -= 1;
+        }
+        if self.selected_preset >= self.engine.presets.len() {
+            self.selected_preset = self.engine.presets.len().saturating_sub(1);
+        }
+        match self.engine.save_presets() {
+            Ok(()) => {
+                ui.toast(tr(lang, "预设已删除", "Preset deleted")).success();
+            }
+            Err(error) => {
+                ui.toast(error).danger();
+            }
+        }
     }
 }

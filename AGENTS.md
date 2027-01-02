@@ -13,7 +13,7 @@ cargo run                    # 启动 GUI
 
 - CI 在 `.github/workflows/test.yml`：`cargo fmt --all -- --check` 和 `cargo test --workspace`。
 - `otter-ffmpeg` 的队列测试会真实调用 `ffmpeg`，本机需要同时安装 `ffmpeg` 和同发行版的 `ffprobe`。
-- GUI 用 CPUI 渲染截图验收（注意是 `cpui = "0.4.3"`，不是 GPUI）。
+- GUI 用 CPUI 渲染截图验收（注意是 `cpui = "0.5.0"`，不是 GPUI）。
 - 提交信息使用英文 conventional commits。
 
 ## Workspace 包

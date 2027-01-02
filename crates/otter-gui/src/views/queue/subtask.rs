@@ -262,15 +262,7 @@ fn output_card(ui: &mut Ui<'_>, lang: Lang, output: Option<&str>) {
                 }
             });
             if let Some(output) = output {
-                if ghost_icon(
-                    ui,
-                    IconName::Copy,
-                    tr(lang, "复制输出路径", "Copy output path"),
-                ) {
-                    ui.copy_text(output);
-                    ui.toast(tr(lang, "已复制输出路径", "Output path copied"))
-                        .success();
-                }
+                ui.copy_button(output).small();
                 if ghost_icon(
                     ui,
                     IconName::FolderOpen,
@@ -282,6 +274,7 @@ fn output_card(ui: &mut Ui<'_>, lang: Lang, output: Option<&str>) {
         });
 }
 
+/// 每次尝试一条时间线：状态作标题、耗时作说明，选中的那次在下方展开日志。
 fn attempt_logs(ui: &mut Ui<'_>, lang: Lang, attempts: &[Attempt]) {
     let Some(latest) = attempts.len().checked_sub(1) else {
         logs_panel(ui, lang, &[]);
@@ -291,42 +284,64 @@ fn attempt_logs(ui: &mut Ui<'_>, lang: Lang, attempts: &[Attempt]) {
         .local_mut("attempt", || None, |index| *index)
         .filter(|&index| index <= latest)
         .unwrap_or(latest);
-    if attempts.len() > 1 {
-        let options: Vec<_> = attempts
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(index, attempt)| {
-                let number = index + 1;
-                let status = attempt.status.label_for(lang);
-                (
-                    index,
-                    tf!(
-                        lang,
-                        "第 {number} 次 · {status}",
-                        "Attempt {number} · {status}"
-                    ),
-                )
-            })
-            .collect();
-        ui.row().w_fill().px(16).py(8).children(|ui| {
-            if ui
-                .select(&mut selected, &options)
-                .small()
-                .aria_label(tr(lang, "执行记录", "Attempts"))
-                .changed()
-            {
-                ui.local_mut(
-                    "attempt",
-                    || None,
-                    |index| *index = (selected != latest).then_some(selected),
-                );
-            }
+    let t = ui.theme();
+    ui.column().fill().min_h(0).children(|ui| {
+        // 尝试次数多时只让时间线自己滚动，不挤掉下面的日志。
+        ui.scroll()
+            .w_fill()
+            .max_h(t.font_size * 13.0)
+            .px(16)
+            .pt(12)
+            .children(|ui| {
+                ui.timeline().children(|timeline| {
+                    for (index, attempt) in attempts.iter().enumerate().rev() {
+                        let number = index + 1;
+                        let status = attempt.status.label_for(lang);
+                        let duration = if attempt.duration.is_empty() {
+                            "—"
+                        } else {
+                            &attempt.duration
+                        };
+                        timeline
+                            .item(tf!(
+                                lang,
+                                "第 {number} 次 · {status}",
+                                "Attempt {number} · {status}"
+                            ))
+                            .description(duration)
+                            .tone(attempt.status.tone())
+                            .icon(attempt.status.icon())
+                            .children(|ui| {
+                                // 只有一次尝试时没有可切换的记录，不加多余的说明和按钮。
+                                if attempts.len() < 2 {
+                                    return;
+                                }
+                                if index == selected {
+                                    ui.text(tr(lang, "下方显示这次日志", "Logs below"))
+                                        .text_sm()
+                                        .muted();
+                                } else if ui
+                                    .button(tr(lang, "查看这次日志", "Show these logs"))
+                                    .small()
+                                    .ghost()
+                                    .clicked()
+                                {
+                                    selected = index;
+                                }
+                            });
+                    }
+                });
+            });
+        divider(ui);
+        ui.key(selected, |ui| {
+            logs_panel(ui, lang, &attempts[selected].logs)
         });
-    }
-    ui.key(selected, |ui| {
-        logs_panel(ui, lang, &attempts[selected].logs)
     });
+    ui.local_mut(
+        "attempt",
+        || None,
+        |index| *index = (selected != latest).then_some(selected),
+    );
 }
 
 fn progress_label(fraction: f32) -> String {
